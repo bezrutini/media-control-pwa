@@ -2,6 +2,7 @@
 // Transport feasibility probe only. This is NOT a production authentication protocol.
 const $=id=>document.getElementById(id);
 let pending=null;
+$('launchMode').textContent='Режим запуска: '+(matchMedia('(display-mode: standalone)').matches?'отдельное окно PWA':'браузер');
 function endpoint(raw){const u=new URL(raw.trim());if(u.origin!=='https://script.google.com'||u.username||u.password||u.search||u.hash||!/^\/macros\/s\/[A-Za-z0-9_-]{20,250}\/exec$/.test(u.pathname))throw Error('Нужен адрес отдельного TEST Apps Script, заканчивающийся /exec.');return u;}
 function googleOrigin(origin){return origin==='https://script.google.com'||origin==='https://script.googleusercontent.com'||/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(origin);}
 function samePopup(source,popup){try{return Boolean(source&&popup&&(source===popup||source.top===popup));}catch{return false;}}
