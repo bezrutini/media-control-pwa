@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='mc09-shell-rc5-bridge-test';
+const VERSION='mc09-shell-rc6-installed-test';
 const FILES=['./','./index.html','./style.css','./app.js','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png'];
 const ALLOWED=new Set(FILES.map(f=>new URL(f,self.registration.scope).href));
 self.addEventListener('install',event=>event.waitUntil(caches.open(VERSION).then(cache=>cache.addAll([...ALLOWED].map(url=>new Request(url,{cache:'reload',credentials:'omit',redirect:'error'}))))));
