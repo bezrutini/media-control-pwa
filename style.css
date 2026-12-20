@@ -235,3 +235,10 @@ input::placeholder{color:var(--muted)}
 @media(max-width:350px){#tabs button{font-size:9px}#tabs button svg{width:20px;height:20px}main{padding-left:9px;padding-right:9px}article{padding:11px}}
 @media(min-width:420px){#tabs button{font-size:11px}}
 @media(prefers-reduced-motion:no-preference){#tabs button[aria-current="page"] svg{transition:transform .18s ease;transform:scale(1.05)}.mc-content-summary::after{transition:transform .15s ease}}
+
+/* Short interaction transitions; never slow down refreshes or require motion. */
+@media(prefers-reduced-motion:no-preference){
+ .mc-content-card{transition:background-color .18s ease,border-color .18s ease}
+ .mc-cal-date,.mc-cal-mode button,.mc-an-period button{transition:background-color .18s ease,color .18s ease,border-color .18s ease}
+ #tabs button{transition:background-color .18s ease,color .18s ease,transform .12s ease}
+}
