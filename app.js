@@ -95,6 +95,74 @@ function requestCover(item,box,button,note,id,stamp){
  const timeout=setTimeout(()=>finish(null),12000);
  try{rpc('coverPreview',[id,stamp]).then(finish,e=>{if(session&&['DENIED','SIGNATURE','FORMAT'].includes(e?.message)){resumeBlocked=true;endSession('Доступ закрыт. Данные скрыты.');}finish(null)})}catch{finish(null)}
 }
+// Presentation only; original projection and direct read-only transport unchanged.
+function scheduleEntries(x,cards){
+ const result=[];
+ for(const item of x.items)for(const [i,p] of item.platforms.entries()){
+  const full=cards.get(item.id)?.platform?.[i]?.plan;
+  const exact=typeof full==='string'&&full.slice(0,5)+' '+full.slice(11,16)===p.plan;
+  const day=exact?full.slice(0,10):p.plan==='—'?'':p.plan.slice(0,5);
+  result.push({id:item.id,i,day,time:p.plan==='—'?'':p.plan.slice(-5),status:p.status,full:exact?full:null});
+ }
+ return result;
+}
+function statusChip(parent,status,label){
+ return add(parent,'span',label||statusLabel(status),'tag '+(status==='Готово'||status==='Опубликовано'?'':status==='Ошибка'||status==='Просрочено'?'critical':status==='UNKNOWN'?'neutral':'warn'));
+}
+function drawHome(panel,x,entries,cards,goCalendar){
+ const a=add(panel,'article','','mc-hero');add(a,'h2','Аудитория');
+ const pair=add(a,'div','','pair');
+ x.metrics.forEach((v,i)=>{let c=add(pair,'div','');add(c,'h3',i?'Telegram':'MAX');add(c,'strong',v.value??'—','mc-big');add(c,'small',v.at||'Нет замера');if(v.stale)add(c,'small','Замер устарел','mc-stale')});
+ const b=add(panel,'article','');add(b,'h2','Публикации по очередям');
+ const today=x.stamp.slice(0,10),t=entries.filter(e=>e.day===today||e.day===today.slice(0,5));
+ const grid=add(b,'div','','mc-kpis');
+ for(const [label,value] of [['Будущих дней',x.days],['Материалов',x.days*2],['Сегодня опубликовано',t.length?t.filter(e=>e.status==='Опубликовано').length+' / '+t.length:'—']]){
+  const el=add(grid,'div','');add(el,'strong',value,'mc-kpi');add(el,'small',label);
+ }
+ add(b,'small','Сегодня — записи площадок по очередям. Полный резерв не подтверждён.','mc-note');
+ const issues=entries.filter(e=>['Ошибка','Просрочено'].includes(e.status));
+ const unknown=entries.filter(e=>e.status==='UNKNOWN').length;
+ const c=add(panel,'article','');add(c,'h2','Требуют внимания');
+ if(!issues.length)add(c,'p','В отображаемом расписании нет ошибок и просроченных записей.');
+ for(const e of issues.slice(0,4)){const row=add(c,'div','','mc-issue');add(row,'b',e.id+' · '+(e.i?'Telegram':'MAX'));statusChip(row,e.status);const title=cards.get(e.id)?.title;if(title)add(row,'small',title);}
+ if(issues.length>4)add(c,'small','Ещё '+(issues.length-4)+' в расписании');
+ if(unknown)add(c,'small','Неподтверждённых записей: '+unknown+'. Это не означает ошибку.');
+ const btn=add(c,'button','Открыть календарь','mc-secondary');btn.type='button';btn.onclick=goCalendar;
+}
+function drawCalendar(panel,x,entries,cards,openCard){
+ const today=x.stamp.slice(0,10);
+ const tomorrow=new Date(Date.UTC(+today.slice(6),+today.slice(3,5)-1,+today.slice(0,2)+1)).toISOString().slice(0,10).split('-').reverse().join('.');
+ const days=new Map();
+ for(const e of entries){const d=e.day||'Без времени';if(!days.has(d))days.set(d,new Map());const group=days.get(d),key=e.id+'|'+e.time;if(!group.has(key))group.set(key,[]);group.get(key).push(e);}
+ const ordered=[...days.entries()];
+ const known=d=>/^\d{2}\.\d{2}\.\d{4}$/.test(d)?d.slice(6)+d.slice(3,5)+d.slice(0,2):null;
+ if(ordered.every(([d])=>known(d)||d==='Без времени'))ordered.sort(([a],[b])=>(known(a)||'99999999').localeCompare(known(b)||'99999999'));
+ add(panel,'small','Расписание по данным очередей · МСК','mc-note');
+ if(!ordered.length)add(panel,'article','Нет записей расписания.');
+ for(const [day,slots] of ordered){
+  const block=add(panel,'article','','mc-day');
+  const label=day===today||day===today.slice(0,5)?'Сегодня · '+day:day===tomorrow||day===tomorrow.slice(0,5)?'Завтра · '+day:day;
+  add(block,'h2',label);
+  for(const group of [...slots.values()].sort((a,b)=>(a[0].time||'99:99').localeCompare(b[0].time||'99:99'))){
+   const e=group[0],row=add(block,'div','','mc-slot');
+   add(row,'b',e.time||'—','mc-time');
+   const body=add(row,'div','','mc-slot-body'),card=cards.get(e.id);
+   if(card){const link=add(body,'button',card.title||e.id,'mc-card-link');link.type='button';link.onclick=()=>openCard(e.id);add(body,'small',e.id);}
+   else add(body,'b',e.id);
+   const tags=add(body,'div','','mc-tags');
+   for(const p of group)statusChip(tags,p.status,(p.i?'Telegram':'MAX')+' · '+statusLabel(p.status));
+  }
+ }
+}
+function drawAudienceBars(parent,list){
+ const rows=list.slice(0,7).reverse();if(!rows.length)return;
+ const max=Math.max(1,...rows.filter(h=>Number.isFinite(h.value)).map(h=>h.value));
+ const box=add(parent,'div','','mc-bars');add(box,'small','Последние '+rows.length+' замеров');
+ for(const h of rows){const row=add(box,'div','','mc-bar-row');add(row,'span',h.at.slice(0,5));
+  if(Number.isFinite(h.value)){const meter=add(row,'meter','');meter.min=0;meter.max=max;meter.value=h.value;meter.setAttribute('aria-label',h.at+' · '+h.value);add(row,'b',h.value);}
+  else{add(row,'span','Нет замера','mc-missing');add(row,'b','—');}
+ }
+}
 function draw(x){clearCover();
  const opened=new Set(Array.from(view.querySelectorAll('details[open]')).map(e=>e.querySelector('summary')?.textContent));const y=window.scrollY;
  const filters=Object.fromEntries(['content-search','content-group','content-platform','content-status'].map(id=>[id,view.querySelector('#'+id)?.value||'']));
@@ -104,11 +172,18 @@ function draw(x){clearCover();
  labels.forEach((label,i)=>{const p=add(f,'section','','panel');p.id='panel-'+i;add(p,'h1',label);panels.push(p);});
  function select(i){if(i!==2)clearCover();selected=i;panels.forEach((p,j)=>{p.hidden=j!==i;buttons[j].setAttribute('aria-current',j===i?'page':'false');});}
  buttons.forEach((b,i)=>b.onclick=()=>{select(i);syncChrome();window.scrollTo(0,0);});select(selected);
- const a=add(panels[0],'article',''),pair=add(a,'div','','pair');
- x.metrics.forEach((v,i)=>{let c=add(pair,'div','');add(c,'h2',i?'Telegram':'MAX');add(c,'strong',v.value??'—');add(c,'small',v.at||'Нет замера');if(v.stale)add(c,'small','Устарело','warn')});
- const b=add(panels[0],'article','');add(b,'h2','По очередям · '+x.days+' дн. / '+x.days*2+' мат.');add(b,'small','Резерв не подтверждён. Доступность обложек и выключатели не проверены.');
- const list=add(panels[1],'article','');add(list,'h2','Расписание · '+x.items.length);add(list,'small','Статусы на момент снимка. Выход в каналах отдельно не проверялся.');
- for(const item of x.items){const row=add(list,'div','','row');add(row,'b',item.id);const grid=add(row,'div','','pair');item.platforms.forEach((v,i)=>{let c=add(grid,'div','');add(c,'small',(i?'Telegram':'MAX')+' · '+v.plan);add(c,'div',statusLabel(v.status),['UNKNOWN','Ошибка','Просрочено'].includes(v.status)?'warn':'')})}
+ const cards=new Map((x.details?.cards||[]).map(c=>[c.id,c]));
+ const entries=scheduleEntries(x,cards);
+ const openCard=id=>{
+  const field=view.querySelector('#content-search');if(!field)return;
+  select(2);syncChrome();
+  for(const name of ['content-group','content-platform','content-status']){const el=view.querySelector('#'+name);if(el)el.value='';}
+  field.value=id;field.dispatchEvent(new Event('input'));
+  const detail=Array.from(view.querySelectorAll('.content-card')).find(el=>!el.hidden&&el.querySelector('summary')?.textContent?.split(' · ')[0]===id);
+  if(detail){detail.open=true;detail.scrollIntoView({block:'start'});}
+ };
+ drawHome(panels[0],x,entries,cards,()=>{select(1);syncChrome();window.scrollTo(0,0)});
+ drawCalendar(panels[1],x,entries,cards,openCard);
  const system=add(panels[5],'article','');add(system,'h2','Состояние источников');add(system,'p','Снимок от '+x.stamp);add(system,'p','Режим: только просмотр. Отправка отключена в этом интерфейсе.');add(system,'small','Резерв не подтверждён: обложки и выключатели не проверены. Состояние планировщика отдельно не подтверждено.');
  drawDetails(panels,x.details,x.metrics,filters,x.stamp);
  f.querySelectorAll('details').forEach(e=>{e.open=opened.has(e.querySelector('summary')?.textContent)});view.replaceChildren(f);
@@ -164,7 +239,9 @@ function drawDetails(panels,d,metrics,filters,stamp){
  search.addEventListener('input',filter);[group,platform,status].forEach(e=>e.addEventListener('change',filter));filter();
  const stats=add(panels[3],'article','');add(stats,'h2','История аудитории');
  for(const name of ['MAX','Telegram']){
-  const p=add(stats,'details','');add(p,'summary',name);const list=d.history.filter(h=>h.platform===name);
+  const section=add(stats,'section','','mc-audience-chart');add(section,'h3',name);const list=d.history.filter(h=>h.platform===name);
+  drawAudienceBars(section,list);
+  const p=add(section,'details','');add(p,'summary','Все замеры и динамика · '+name);
   if(!list.length)add(p,'p','Нет подтверждённых замеров');
   list.forEach(h=>add(p,'p',h.at+' · '+(h.value??'Нет данных')));
   const latest=metrics[name==='MAX'?0:1];
@@ -178,7 +255,12 @@ function drawDetails(panels,d,metrics,filters,stamp){
  const fin=add(panels[4],'article','');add(fin,'h2','Финансы');
  const rub=n=>!Number.isFinite(n)?'Нет данных':(n/100).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽';
  if(!Array.isArray(d.operations))add(fin,'p','Операции: нет данных');
- else d.operations.forEach(o=>add(fin,'p',o.date+' · '+o.type+' · '+rub(o.kop)));
+ else{
+  const sum=type=>{const rows=d.operations.filter(o=>o.type===type);return rows.length?rows.reduce((n,o)=>n+o.kop,0):null;};
+  const totals=add(fin,'div','','mc-kpis');for(const type of ['Расход','Доход','Пополнение']){const tile=add(totals,'div','');add(tile,'strong',sum(type)===null?'Нет записей':rub(sum(type)),'mc-fin-value');add(tile,'small',type);}
+  add(fin,'small','Суммы только по записям витрины. Пополнения не входят в доход.','mc-note');
+  const ops=add(fin,'details','');add(ops,'summary','Операции · '+d.operations.length);d.operations.forEach(o=>add(ops,'p',o.date+' · '+o.type+' · '+rub(o.kop)));
+ }
  add(fin,'h2','Реклама');
  if(!d.ads)add(fin,'p','Достоверные расчёты кампаний недоступны');
  else{const a=d.ads;add(fin,'p',a.id+' · '+a.target+' · '+rub(a.costKop));add(fin,'small','Историческая кампания · '+a.actual+' · Не атрибуция подписок');
