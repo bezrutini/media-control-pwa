@@ -191,6 +191,51 @@ function drawAudienceBars(parent,list){
   else{add(row,'span','Нет замера','mc-missing');add(row,'b','—');}
  }
 }
+// Read-only views display: the source already admits one confirmed chronological
+// MAX measurement per publication. No new source or measurement is introduced.
+let viewsOrder='recent',viewsLimit=10;
+function viewDateKey(s){return typeof s==='string'&&/^\d{2}\.\d{2}\.\d{4}/.test(s)?s.slice(6,10)+s.slice(3,5)+s.slice(0,2)+s.slice(11):'';}
+function drawPostViews(parent,d,openCard){
+ const box=add(parent,'article','','mc-post-views');add(box,'h2','Просмотры публикаций · MAX');
+ const cards=new Map(d.cards.map(c=>[c.id,c]));
+ const rows=d.views.map(v=>({id:v.id,value:v.value,at:v.at,card:cards.get(v.id)}));
+ if(!rows.length){add(box,'p','Подтверждённых замеров пока нет.');return;}
+ const fmt=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:1});
+ const max=Math.max(...rows.map(r=>r.value)),avg=rows.reduce((s,r)=>s+r.value,0)/rows.length;
+ const kpis=add(box,'div','','mc-kpis mc-view-kpis');
+ for(const [label,val] of [['Постов с замером',rows.length],['В среднем на пост',avg],['Максимум',max]]){
+  const cell=add(kpis,'div','');add(cell,'strong',fmt(val),'mc-kpi');add(cell,'small',label);
+ }
+ const stamps=new Set(rows.map(r=>r.at)),common=stamps.size===1;
+ if(common)add(box,'small','Замер: '+rows[0].at+' МСК','mc-note');
+ else add(box,'small','Замеры сделаны в разное время; дата указана у каждого поста.','mc-note');
+ const control=add(box,'div','','mc-views-control'),label=add(control,'label','Сортировка');label.htmlFor='views-sort';
+ const sort=add(control,'select','');sort.id='views-sort';
+ for(const [key,title] of [['recent','Последние публикации'],['top','Больше просмотров'],['low','Меньше просмотров']]){const opt=add(sort,'option',title);opt.value=key;}
+ sort.value=viewsOrder;
+ const list=add(box,'div','','mc-view-list');
+ const more=add(box,'button','','mc-secondary mc-views-more');more.type='button';
+ const count=add(box,'small','','mc-note');count.setAttribute('role','status');
+ function render(){
+  const order=(x,y)=>viewDateKey(y.card?.platform?.[0]?.sent).localeCompare(viewDateKey(x.card?.platform?.[0]?.sent))||y.id.localeCompare(x.id,'ru',{numeric:true});
+  const sorted=[...rows].sort((x,y)=>(viewsOrder==='top'?y.value-x.value:viewsOrder==='low'?x.value-y.value:0)||order(x,y));
+  list.replaceChildren();
+  for(const r of sorted.slice(0,viewsLimit)){
+   const row=add(list,'div','','mc-view-row'),top=add(row,'div','','mc-view-top'),left=add(top,'div','','mc-view-title');
+   const title=r.card?.title||r.id;
+   if(r.card){const link=add(left,'button',title,'mc-card-link mc-view-link');link.type='button';link.onclick=()=>openCard(r.id,0);}
+   else add(left,'b',title);
+   const sent=r.card?.platform?.[0]?.sent;add(left,'small',r.id+(sent?' · '+sent.slice(0,10):''));
+   const right=add(top,'div','','mc-view-number');add(right,'strong',fmt(r.value));add(right,'small','просм.');
+   const bar=add(row,'meter','','mc-view-bar');bar.min=0;bar.max=Math.max(1,max);bar.value=r.value;bar.setAttribute('aria-label',title+': '+fmt(r.value)+' просмотров');
+   if(!common)add(row,'small','Замер: '+r.at+' МСК','mc-view-date');
+  }
+  more.hidden=viewsLimit>=rows.length;more.textContent='Показать ещё '+Math.min(10,Math.max(0,rows.length-viewsLimit));
+  count.textContent='Показано '+Math.min(viewsLimit,rows.length)+' из '+rows.length;
+ }
+ sort.onchange=()=>{viewsOrder=sort.value;viewsLimit=10;render();};more.onclick=()=>{viewsLimit+=10;render();};render();
+ add(box,'small','Последний достоверный замер каждого поста. Посты разного возраста: сравнение не показывает скорость набора просмотров. Нет замера ≠ 0.','mc-note');
+}
 function draw(x){clearCover();
  const opened=new Set(Array.from(view.querySelectorAll('details[open]')).map(e=>e.querySelector('summary')?.textContent));const y=window.scrollY;
  const filters=Object.fromEntries(['content-search','content-group','content-platform','content-status'].map(id=>[id,view.querySelector('#'+id)?.value||'']));
@@ -214,14 +259,14 @@ function draw(x){clearCover();
  drawHome(panels[0],x,entries,cards,filter=>{calendarFilter=filter;calendarPlatform='all';renderCalendar();select(1);syncChrome();window.scrollTo(0,0)},openCard);
  const renderCalendar=drawCalendar(panels[1],x,entries,cards,openCard);
  const system=add(panels[5],'article','');add(system,'h2','Состояние источников');add(system,'p','Снимок от '+x.stamp);add(system,'p','Режим: только просмотр. Отправка отключена в этом интерфейсе.');add(system,'small','Резерв не подтверждён: обложки и выключатели не проверены. Состояние планировщика отдельно не подтверждено.');
- drawDetails(panels,x.details,x.metrics,filters,x.stamp);
+ drawDetails(panels,x.details,x.metrics,filters,x.stamp,openCard);
  f.querySelectorAll('details').forEach(e=>{e.open=opened.has(e.querySelector('summary')?.textContent)});view.replaceChildren(f);
  if(['content-search','content-group','content-platform','content-status'].includes(focusId)){
   const target=view.querySelector('#'+focusId);if(target){target.focus({preventScroll:true});if(selection&&selection.every(v=>Number.isInteger(v)))target.setSelectionRange(...selection);}
  }
  window.scrollTo(0,y);msg.textContent='Снимок от '+x.stamp;
 }
-function drawDetails(panels,d,metrics,filters,stamp){
+function drawDetails(panels,d,metrics,filters,stamp,openCard){
  const block=add(panels[2],'article','');add(block,'h2','Карточки публикаций и архив');
  if(!d){for(const i of [2,3,4])add(panels[i],'p','Расширенные данные недоступны');return}
  const control=add(block,'div','','content-filters');
@@ -280,7 +325,7 @@ function drawDetails(panels,d,metrics,filters,stamp){
     add(p,'small',n+' дн.: '+(prev&&Number.isFinite(prev.value)?String(latest.value-prev.value):'Нет данных'));}
   }else add(p,'small','Динамика недоступна — нет свежего достоверного замера');
  }
- const views=add(stats,'details','');add(views,'summary','Просмотры MAX');add(views,'small','Показаны только замеры с доказанной хронологией. Отсутствие записи — нет данных, не ноль.');if(!d.views.length)add(views,'small','Нет достоверных замеров');d.views.forEach(v=>add(views,'p',v.id+' · '+v.value+' · '+v.at));
+ drawPostViews(panels[3],d,openCard);
  const fin=add(panels[4],'article','');add(fin,'h2','Финансы');
  const rub=n=>!Number.isFinite(n)?'Нет данных':(n/100).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽';
  if(!Array.isArray(d.operations))add(fin,'p','Операции: нет данных');
