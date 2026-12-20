@@ -693,17 +693,41 @@ function connection(){document.querySelector('#offline').hidden=navigator.onLine
  media.addEventListener?.('change',()=>{if(pref==='system')apply();});apply();
 })();
 
-// Optional visual motion only, on explicit navigation; no effect on data refresh.
+// Optional motion — isolated from the render, session and update paths.
 (function initMotion(){
  const tabs=document.querySelector('#tabs'),pref=window.matchMedia('(prefers-reduced-motion: reduce)');
- if(!tabs)return;
- tabs.addEventListener('click',e=>{
-  if(!e.isTrusted||pref.matches||!e.target.closest('button'))return;
+ const active=new WeakMap();
+ function animate(el,dx=0,dy=5,duration=210){
+  if(pref.matches||!el?.isConnected||typeof el.animate!=='function')return;
+  try{
+   active.get(el)?.cancel();
+   const effect=el.animate([{opacity:.78,transform:'translate('+dx+'px,'+dy+'px)'},{opacity:1,transform:'translate(0,0)'}],{duration,easing:'cubic-bezier(.2,.7,.25,1)'});
+   active.set(el,effect);
+  }catch{} // Unsupported motion must never affect data or navigation.
+ }
+ function panel(previous){
+  if(selected===previous||pref.matches)return;
+  animate(view.querySelector('.panel:not([hidden])'),selected>previous?9:-9,0,230);
+ }
+ tabs?.addEventListener('click',e=>{
+  if(!e.isTrusted||pref.matches||!e.target.closest?.('button'))return;
   const previous=selected;
+  requestAnimationFrame(()=>panel(previous));
+ },true);
+ view.addEventListener('click',e=>{
+  if(!e.isTrusted||pref.matches)return;
+  const target=e.target,previous=selected;
+  const summary=target.closest?.('.mc-content-card > summary'),card=summary?.parentElement,wasOpen=card?.open;
+  const calendar=target.closest?.('.mc-cal-date,.mc-cal-mode button,.mc-cal-arrow');
+  const period=target.closest?.('.mc-an-period button');
+  const action=target.closest?.('.mc-card-link,.mc-secondary');
+  if(!summary&&!calendar&&!period&&!action)return;
   requestAnimationFrame(()=>{
-   if(pref.matches||selected===previous)return;
-   const panel=view.querySelector('.panel:not([hidden])');
-   if(panel&&typeof panel.animate==='function')panel.animate([{opacity:.84,transform:'translateY(4px)'},{opacity:1,transform:'translateY(0)'}],{duration:170,easing:'ease-out'});
+   if(pref.matches)return;
+   if(selected!==previous){panel(previous);return;}
+   if(card&&!wasOpen&&card.open)animate(card.querySelector('.mc-content-expanded'),0,5,220);
+   if(calendar){const day=view.querySelector('#panel-1 .mc-day');animate(day,0,5,180);}
+   if(period)animate(view.querySelector('#panel-3 .mc-an-plot'),0,3,200);
   });
  },true);
 })();
