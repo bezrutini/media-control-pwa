@@ -201,7 +201,8 @@ function drawPostViews(parent,d,openCard){
  const rows=d.views.map(v=>({id:v.id,value:v.value,at:v.at,card:cards.get(v.id)}));
  if(!rows.length){add(box,'p','Подтверждённых замеров пока нет.');return;}
  const fmt=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:1});
- const max=Math.max(...rows.map(r=>r.value)),avg=rows.reduce((s,r)=>s+r.value,0)/rows.length;
+ const total=rows.reduce((s,r)=>s+r.value,0),max=Math.max(...rows.map(r=>r.value)),avg=total/rows.length;
+ const totalBox=add(box,'div','','mc-view-total');add(totalBox,'small','Всего просмотров');add(totalBox,'strong',fmt(total));add(totalBox,'small','По всем постам с замерами · не уникальные зрители');
  const kpis=add(box,'div','','mc-kpis mc-view-kpis');
  for(const [label,val] of [['Постов с замером',rows.length],['В среднем на пост',avg],['Максимум',max]]){
   const cell=add(kpis,'div','');add(cell,'strong',fmt(val),'mc-kpi');add(cell,'small',label);
