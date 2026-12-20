@@ -461,3 +461,18 @@ resetNav();
 document.querySelector('#logout').onclick=()=>forgetConnection();
 document.querySelector('#checkUpdate').onclick=updateShell;
 function connection(){document.querySelector('#offline').hidden=navigator.onLine;refreshChecks();}addEventListener('online',connection);addEventListener('offline',connection);connection();initAuth();syncChrome();restoreConnection();
+
+// Optional visual motion only, on explicit navigation; no effect on data refresh.
+(function initMotion(){
+ const tabs=document.querySelector('#tabs'),pref=window.matchMedia('(prefers-reduced-motion: reduce)');
+ if(!tabs)return;
+ tabs.addEventListener('click',e=>{
+  if(!e.isTrusted||pref.matches||!e.target.closest('button'))return;
+  const previous=selected;
+  requestAnimationFrame(()=>{
+   if(pref.matches||selected===previous)return;
+   const panel=view.querySelector('.panel:not([hidden])');
+   if(panel&&typeof panel.animate==='function')panel.animate([{opacity:.84,transform:'translateY(4px)'},{opacity:1,transform:'translateY(0)'}],{duration:170,easing:'ease-out'});
+  });
+ },true);
+})();
