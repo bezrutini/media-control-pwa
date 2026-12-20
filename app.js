@@ -276,13 +276,13 @@ function drawAudiencePlot(canvas,series,active){
  const maximum=Math.max(1,...vals),step=Math.max(1,Math.ceil(maximum/4)),top=step*4;
  const y=v=>T+(H-T-B)*(1-v/top);
  const palette=getComputedStyle(document.documentElement);
- const color=(key,fallback)=>palette.getPropertyValue(key).trim()||fallback;
+ const themeColor=(key,fallback)=>palette.getPropertyValue(key).trim()||fallback;
  ctx.clearRect(0,0,W,H);ctx.font='20px system-ui, sans-serif';ctx.textBaseline='middle';
- for(let i=0;i<=4;i++){const value=i*step,yy=y(value);ctx.strokeStyle=color('--line','#dce6e9');ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(L,yy);ctx.lineTo(W-R,yy);ctx.stroke();ctx.fillStyle=color('--muted','#586878');ctx.textAlign='right';ctx.fillText(String(value),L-9,yy);}
+ for(let i=0;i<=4;i++){const value=i*step,yy=y(value);ctx.strokeStyle=themeColor('--line','#dce6e9');ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(L,yy);ctx.lineTo(W-R,yy);ctx.stroke();ctx.fillStyle=themeColor('--muted','#586878');ctx.textAlign='right';ctx.fillText(String(value),L-9,yy);}
  const labels=new Set();for(let i=0;i<=3;i++)labels.add(new Date(from+Math.round((to-from)/day*i/3)*day).toISOString().slice(0,10));
- [...labels].forEach((k,i)=>{ctx.fillStyle=color('--muted','#586878');ctx.textAlign=i===0?'left':i===labels.size-1?'right':'center';ctx.fillText(k.slice(5).split('-').reverse().join('.'),x(k),H-17);});
- if(active){ctx.strokeStyle=color('--muted','#8494a2');ctx.lineWidth=1.5;ctx.setLineDash([5,5]);ctx.beginPath();ctx.moveTo(x(active),T);ctx.lineTo(x(active),H-B);ctx.stroke();ctx.setLineDash([]);}
- for(const [name,color] of [['MAX',color('--graph-max','#007b6d')],['Telegram',color('--graph-tg','#376bb1')]]){
+ [...labels].forEach((k,i)=>{ctx.fillStyle=themeColor('--muted','#586878');ctx.textAlign=i===0?'left':i===labels.size-1?'right':'center';ctx.fillText(k.slice(5).split('-').reverse().join('.'),x(k),H-17);});
+ if(active){ctx.strokeStyle=themeColor('--muted','#8494a2');ctx.lineWidth=1.5;ctx.setLineDash([5,5]);ctx.beginPath();ctx.moveTo(x(active),T);ctx.lineTo(x(active),H-B);ctx.stroke();ctx.setLineDash([]);}
+ for(const [name,color] of [['MAX',themeColor('--graph-max','#007b6d')],['Telegram',themeColor('--graph-tg','#376bb1')]]){
   let last=null;ctx.strokeStyle=color;ctx.lineWidth=3.5;ctx.lineJoin='round';ctx.beginPath();
   for(const key of series.dates){const h=series.byPlatform[name].get(key);if(!h){last=null;continue;}const px=x(key),py=y(h.value);if(last&&Date.parse(key)-Date.parse(last)===day)ctx.lineTo(px,py);else ctx.moveTo(px,py);last=key;}
   ctx.stroke();
