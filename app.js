@@ -275,12 +275,14 @@ function drawAudiencePlot(canvas,series,active){
  const vals=series.dates.flatMap(k=>['MAX','Telegram'].map(p=>series.byPlatform[p].get(k)?.value).filter(Number.isFinite));
  const maximum=Math.max(1,...vals),step=Math.max(1,Math.ceil(maximum/4)),top=step*4;
  const y=v=>T+(H-T-B)*(1-v/top);
+ const palette=getComputedStyle(document.documentElement);
+ const color=(key,fallback)=>palette.getPropertyValue(key).trim()||fallback;
  ctx.clearRect(0,0,W,H);ctx.font='20px system-ui, sans-serif';ctx.textBaseline='middle';
- for(let i=0;i<=4;i++){const value=i*step,yy=y(value);ctx.strokeStyle='#dce6e9';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(L,yy);ctx.lineTo(W-R,yy);ctx.stroke();ctx.fillStyle='#586878';ctx.textAlign='right';ctx.fillText(String(value),L-9,yy);}
+ for(let i=0;i<=4;i++){const value=i*step,yy=y(value);ctx.strokeStyle=color('--line','#dce6e9');ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(L,yy);ctx.lineTo(W-R,yy);ctx.stroke();ctx.fillStyle=color('--muted','#586878');ctx.textAlign='right';ctx.fillText(String(value),L-9,yy);}
  const labels=new Set();for(let i=0;i<=3;i++)labels.add(new Date(from+Math.round((to-from)/day*i/3)*day).toISOString().slice(0,10));
- [...labels].forEach((k,i)=>{ctx.fillStyle='#586878';ctx.textAlign=i===0?'left':i===labels.size-1?'right':'center';ctx.fillText(k.slice(5).split('-').reverse().join('.'),x(k),H-17);});
- if(active){ctx.strokeStyle='#8494a2';ctx.lineWidth=1.5;ctx.setLineDash([5,5]);ctx.beginPath();ctx.moveTo(x(active),T);ctx.lineTo(x(active),H-B);ctx.stroke();ctx.setLineDash([]);}
- for(const [name,color] of [['MAX','#007b6d'],['Telegram','#376bb1']]){
+ [...labels].forEach((k,i)=>{ctx.fillStyle=color('--muted','#586878');ctx.textAlign=i===0?'left':i===labels.size-1?'right':'center';ctx.fillText(k.slice(5).split('-').reverse().join('.'),x(k),H-17);});
+ if(active){ctx.strokeStyle=color('--muted','#8494a2');ctx.lineWidth=1.5;ctx.setLineDash([5,5]);ctx.beginPath();ctx.moveTo(x(active),T);ctx.lineTo(x(active),H-B);ctx.stroke();ctx.setLineDash([]);}
+ for(const [name,color] of [['MAX',color('--graph-max','#007b6d')],['Telegram',color('--graph-tg','#376bb1')]]){
   let last=null;ctx.strokeStyle=color;ctx.lineWidth=3.5;ctx.lineJoin='round';ctx.beginPath();
   for(const key of series.dates){const h=series.byPlatform[name].get(key);if(!h){last=null;continue;}const px=x(key),py=y(h.value);if(last&&Date.parse(key)-Date.parse(last)===day)ctx.lineTo(px,py);else ctx.moveTo(px,py);last=key;}
   ctx.stroke();
@@ -320,7 +322,7 @@ function drawAudience(parent,history,metrics,stamp){
   function point(){detail.replaceChildren();drawAudiencePlot(plot,series,audienceDay);for(const name of ['MAX','Telegram']){const h=series.byPlatform[name].get(audienceDay),cell=add(detail,'div','');add(cell,'b',name+' · '+(h?fmt(h.value):'—'));add(cell,'small',h?'Замер '+h.at.slice(11)+' МСК':'Нет замера');}}
   select.onchange=()=>{audienceDay=select.value;point();};
   plot.onclick=ev=>{const r=plot.getBoundingClientRect();const ratio=Math.max(0,Math.min(1,((ev.clientX-r.left)/r.width*640-53)/(640-53-20)));const target=Date.parse(series.start)+ratio*Math.max(86400000,Date.parse(series.end)-Date.parse(series.start));audienceDay=[...series.dates].sort((a,b)=>Math.abs(Date.parse(a)-target)-Math.abs(Date.parse(b)-target))[0];select.value=audienceDay;point();};
-  point();
+  plot.mcRedraw=point;point();
   add(body,'small','Подписчики по последнему замеру каждого дня. Пропущенные дни не соединяются; прирост — разница фактических замеров на границах периода.','mc-note');
   const table=add(body,'details','');add(table,'summary','Все замеры за период · '+series.dates.length+' дн.');
   for(const k of [...series.dates].reverse()){const row=add(table,'div','','mc-an-history-row');add(row,'b',display(k));for(const name of ['MAX','Telegram']){const h=series.byPlatform[name].get(k);add(row,'span',name+' '+(h?fmt(h.value):'—'));}}
@@ -609,7 +611,7 @@ if('serviceWorker' in navigator){
 
 function resetNav(){for(const [i,b] of Array.from(document.querySelectorAll('#tabs button')).entries())b.onclick=()=>{selected=i;for(const [j,t] of Array.from(document.querySelectorAll('#tabs button')).entries())t.setAttribute('aria-current',j===i?'page':'false');syncChrome();window.scrollTo(0,0);};}
 function syncChrome(){
- $('auth').hidden=selected!==5;$('updates').hidden=selected!==5;
+ $('auth').hidden=selected!==5;$('updates').hidden=selected!==5;if($('appearance'))$('appearance').hidden=selected!==5;
  $('authOptions').hidden=false;
  $('emptyView').hidden=true;
  $('goSystem').hidden=!!session||selected===5;
@@ -676,6 +678,20 @@ resetNav();
 document.querySelector('#logout').onclick=()=>forgetConnection();
 document.querySelector('#checkUpdate').onclick=updateShell;
 function connection(){document.querySelector('#offline').hidden=navigator.onLine;refreshChecks();}addEventListener('online',connection);addEventListener('offline',connection);connection();initAuth();syncChrome();restoreConnection();
+
+// Appearance preference is non-sensitive; no account or snapshot data is stored here.
+(function initAppearance(){
+ const choice=$('themePreference'),media=window.matchMedia('(prefers-color-scheme: dark)');if(!choice)return;
+ let pref='system';try{const saved=localStorage.getItem('mc-ui-appearance');if(['system','light','dark'].includes(saved))pref=saved;}catch{}
+ function apply(){
+  const mode=pref==='system'?(media.matches?'dark':'light'):pref;
+  document.documentElement.dataset.theme=mode;choice.value=pref;
+  document.querySelector('meta[name="theme-color"]').content=mode==='dark'?'#111e2c':'#142339';
+  document.querySelectorAll('.mc-an-plot').forEach(p=>p.mcRedraw?.());
+ }
+ choice.onchange=()=>{pref=choice.value;try{localStorage.setItem('mc-ui-appearance',pref)}catch{}apply();};
+ media.addEventListener?.('change',()=>{if(pref==='system')apply();});apply();
+})();
 
 // Optional visual motion only, on explicit navigation; no effect on data refresh.
 (function initMotion(){
