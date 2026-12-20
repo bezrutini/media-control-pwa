@@ -1,39 +1,64 @@
 'use strict';
-const AUD='https://bezrutini.github.io',HEX=/^[a-f0-9]{64}$/,enc=new TextEncoder();
-let session=null, accessToken=null, verificationKey=null, lastStamp='',statusTimer=null;
+const AUD='https://bezrutini.github.io',HEX=/^[a-f0-9]{64}$/,enc=new TextEncoder(),REQ='MC09_DIRECT_REQ/1',RES='MC09_DIRECT_RES/1';
+let session=null,accessToken=null,lastStamp='',snapshotEnd=0,linkState='disconnected',lastSent=0,resumeOnShow=false;
 const $=id=>document.getElementById(id);
-function googleOrigin(origin){return origin==='https://script.google.com'||origin==='https://script.googleusercontent.com'||/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(origin)}
-function samePopup(source,popup){try{return Boolean(source&&popup&&(source===popup||source.top===popup))}catch{return false}}
-function random(){return Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('')}
+function bytesHex(bytes){return Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('')}
+function random(){return bytesHex(crypto.getRandomValues(new Uint8Array(32)))}
 function endpoint(raw){const u=new URL(raw.trim());if(u.origin!=='https://script.google.com'||u.username||u.password||u.search||u.hash||!/^\/macros\/s\/[A-Za-z0-9_-]{20,250}\/exec$/.test(u.pathname))throw Error('endpoint');return u}
-function abortRequests(){const p=session?.pending;if(p){session.pending=null;clearTimeout(p.timer);p.reject?.(Error('CANCELLED'));}}
-function disconnect(clearKey=true){const s=session;abortRequests();session=null;accessToken=null;try{s?.popup.close()}catch{}if(clearKey)verificationKey=null;clearTimeout(statusTimer);$('login').disabled=false;$('logout').hidden=true;$('key').value='';}
-function endSession(){disconnect();hide('Сеанс закрыт. Данные скрыты.');lastStamp='';$('authStatus').textContent='Подключение закрыто.';}
-function stale(reason){clearCover();deadline=0;if(lastStamp)msg.textContent='Последний снимок: '+lastStamp+' · '+reason;else msg.textContent=reason;}
-function lost(){disconnect(false);clearTimeout(renew);busy=false;stale('Нет связи. Подключи просмотр повторно.');$('authStatus').textContent='Связь с окном Google прервана.';if(lastStamp)$('logout').hidden=false;syncChrome();}
-function start(){if(session)return;let u,key;try{u=endpoint($('endpoint').value);key=$('key').value;if(key&&!HEX.test(key))throw Error('key');if(!key&&!verificationKey&&(!savedConfig||savedConfig.url!==u.href))throw Error('key');if(!navigator.onLine||!crypto.subtle||location.origin!==AUD)throw Error('unavailable');}catch{$('authOptions').open=true;$('authStatus').textContent='Проверь URL /exec, ключ и соединение.';return;}
- const nonce=random();u.searchParams.set('mcbridge','1');u.searchParams.set('nonce',nonce);let popup;try{popup=window.open('about:blank','_blank','popup')}catch{}if(!popup){$('authOptions').open=true;$('authStatus').textContent='Окно Google заблокировано браузером.';return;}
- const s={nonce,popup,seq:1,source:null,origin:null,pending:null,verifying:false};session=s;$('login').disabled=true;$('logout').hidden=false;$('key').value='';$('authStatus').textContent='Подтверди подключение в открывшемся окне Google.';
- s.pending={seq:1,method:'dashboard',timer:setTimeout(()=>{if(session===s)lost()},180000)};
- (async()=>{try{const imported=key?await crypto.subtle.importKey('raw',enc.encode(key),{name:'HMAC',hash:'SHA-256'},false,['verify']):(verificationKey||(savedConfig?.url===u.origin+u.pathname?savedConfig.key:null));if(!validVerifyKey(imported))throw Error('key');key='';if(session===s){verificationKey=imported;popup.location.replace(u.href)}}catch{if(session===s)lost()}})();
+function validDirectKey(k){return !!k&&k.type==='secret'&&k.extractable===false&&k.algorithm?.name==='HMAC'&&k.algorithm?.hash?.name==='SHA-256'&&k.usages?.length===2&&k.usages.includes('sign')&&k.usages.includes('verify')}
+function abortRequests(){const p=session?.pending;if(p){p.controller.abort();session.pending=null;}}
+function disconnect(){abortRequests();session=null;accessToken=null;linkState='disconnected';$('key').value='';}
+function endSession(reason='Сеанс закрыт. Данные скрыты.'){disconnect();hide(reason);lastStamp='';$('authStatus').textContent=reason;syncChrome();}
+function stale(reason){clearCover();deadline=0;linkState='offline';if(snapshotEnd&&Date.now()>=snapshotEnd){lastStamp='';hide('Снимок устарел. Данные скрыты.');scheduleRefresh();}else msg.textContent=lastStamp?'Последний снимок: '+lastStamp+' · '+reason:reason;syncChrome();}
+function goSystem(){document.querySelectorAll('#tabs button')[5]?.click();}
+function newSession(url,key,jump=false){
+ if(!validDirectKey(key)||location.origin!==AUD)throw Error('key');
+ disconnect();session={url:endpoint(url).href,key,pending:null,jump};accessToken=true;linkState='connecting';$('authOptions').open=false;
+ $('authStatus').textContent='Получаем данные…';msg.textContent='Получаем данные…';syncChrome();refresh();
 }
-function rpc(name,args){return new Promise((resolve,reject)=>{const s=session;if(!s?.source||!accessToken||s.pending||!navigator.onLine||!((name==='dashboard'&&args.length===0)||(name==='coverPreview'&&args.length===2&&/^JBR-\d{3,10}$/.test(args[0])&&typeof args[1]==='string'))){reject(Error('UNAVAILABLE'));return;}
- const seq=++s.seq,p={seq,method:name,resolve,reject,timer:setTimeout(()=>{if(session===s&&s.pending===p){s.pending=null;reject(Error('TIMEOUT'));}},18000)};s.pending=p;
- try{s.source.postMessage({type:'MC09_RO_REQUEST/1',nonce:s.nonce,seq,method:name,args},s.origin)}catch{clearTimeout(p.timer);s.pending=null;reject(Error('SEND'));}
- });}
-async function receive(e){const s=session;if(!s||!googleOrigin(e.origin)||!samePopup(e.source,s.popup)||(s.source&&(e.source!==s.source||e.origin!==s.origin)))return;const d=e.data;
- if(d?.type==='MC09_RO_CLOSED/1'&&d.nonce===s.nonce){if(s.source)endSession();else lost();return;}
- const p=s.pending;if(!p||s.verifying||!verificationKey||!d||d.type!=='MC09_RO_SIGNED/1'||typeof d.payload!=='string'||d.payload.length>1000000||typeof d.mac!=='string'||!HEX.test(d.mac))return;
- let a;try{a=JSON.parse(d.payload)}catch{return}if(!Array.isArray(a)||a.length!==7||a[0]!=='MC09_RO_BRIDGE/1'||a[1]!==AUD||a[2]!==s.nonce||a[3]!==p.seq||a[4]!==p.method||!Number.isSafeInteger(a[5])||Math.abs(Date.now()-a[5])>60000||!a[6]||typeof a[6]!=='object')return;
- s.verifying=true;try{const ok=await crypto.subtle.verify('HMAC',verificationKey,Uint8Array.from(d.mac.match(/../g),x=>parseInt(x,16)),enc.encode(d.payload));if(session!==s||s.pending!==p)return;if(!ok||Math.abs(Date.now()-a[5])>60000){endSession();$('authStatus').textContent='Подпись не подтверждена. Проверь ключ.';return;}
- clearTimeout(p.timer);s.pending=null;const value=a[6],age=Math.max(0,Date.now()-a[5]);if(Number.isInteger(value.ttl))value.ttl-=age;
- if(p.seq===1){s.source=e.source;s.origin=e.origin;accessToken=true;$('authStatus').textContent='Подключено · только просмотр';const accepted=applySnapshot(value);if(accepted){$('authOptions').open=false;if($('remember').checked)rememberConnection(s);syncChrome();window.scrollTo(0,0);}scheduleRefresh();}else p.resolve(value);
- }catch{if(session===s)endSession()}finally{s.verifying=false;}}
-window.addEventListener('message',receive);
-function initAuth(){ $('login').disabled=false;$('login').onclick=start;$('generate').onclick=()=>{if(session)return;$('key').value=random();verificationKey=null;$('authStatus').textContent='Скопируй этот ключ в свойство MC09_BRIDGE_RO_KEY в GAS. Не отправляй в чат.';};$('copyKey').onclick=async()=>{try{if(HEX.test($('key').value)){await navigator.clipboard.writeText($('key').value);$('authStatus').textContent='Ключ скопирован.';}}catch{$('authStatus').textContent='Скопируй ключ вручную.'}}; }
+async function start(){
+ if(session||loadingKey)return;loadingKey=true;syncChrome();
+ try{
+  const url=endpoint($('endpoint').value).href,raw=$('key').value;let key;
+  if(raw){if(!HEX.test(raw))throw Error('key');key=await crypto.subtle.importKey('raw',enc.encode(raw),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);}
+  else if(savedConfig?.url===url)key=savedConfig.key;
+  else throw Error('key');
+  $('key').value='';newSession(url,key,true);
+ }catch{$('authOptions').open=true;$('authStatus').textContent='Проверь отдельный адрес RC7 и ключ доступа.';msg.textContent='Подключение не настроено';}
+ finally{loadingKey=false;syncChrome()}
+}
+async function rpc(method,args){
+ const s=session;
+ if(!s||!accessToken||s.pending||!navigator.onLine||!((method==='dashboard'&&args.length===0)||(method==='coverPreview'&&args.length===2&&/^JBR-\d{3,10}$/.test(args[0])&&typeof args[1]==='string'&&args[1].length===19)))throw Error('UNAVAILABLE');
+ const p={controller:new AbortController()};s.pending=p;
+ const ts=lastSent=Math.max(Date.now(),lastSent+1),nonce=random(),part=[REQ,AUD,nonce,ts,method,args];
+ const timer=setTimeout(()=>p.controller.abort(),25000);
+ try{
+  const mac=bytesHex(new Uint8Array(await crypto.subtle.sign('HMAC',s.key,enc.encode(JSON.stringify(part)))));
+  if(session!==s||s.pending!==p)throw Error('CANCELLED');
+  const response=await fetch(s.url,{method:'POST',mode:'cors',credentials:'omit',cache:'no-store',redirect:'follow',referrerPolicy:'no-referrer',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify([...part,mac]),signal:p.controller.signal});
+  if(!response.ok||!['https://script.googleusercontent.com','https://script.google.com'].includes(new URL(response.url).origin))throw Error('NETWORK');
+  const raw=await response.text();if(raw.length>1050000)throw Error('FORMAT');const d=JSON.parse(raw);
+  if(session!==s||s.pending!==p)throw Error('CANCELLED');
+  if(d?.state==='DENIED'&&Object.keys(d).length===1)throw Error('DENIED');
+  if(d?.type!=='MC09_DIRECT_SIGNED/1'||typeof d.payload!=='string'||d.payload.length>1000000||typeof d.mac!=='string'||!HEX.test(d.mac))throw Error('FORMAT');
+  const a=JSON.parse(d.payload);
+  if(!Array.isArray(a)||a.length!==7||a[0]!==RES||a[1]!==AUD||a[2]!==nonce||a[3]!==ts||a[4]!==method||!Number.isSafeInteger(a[5])||Math.abs(Date.now()-a[5])>60000||!a[6]||typeof a[6]!=='object')throw Error('FORMAT');
+  const valid=await crypto.subtle.verify('HMAC',s.key,Uint8Array.from(d.mac.match(/../g),x=>parseInt(x,16)),enc.encode(d.payload));
+  if(session!==s||s.pending!==p)throw Error('CANCELLED');
+  if(!valid||Math.abs(Date.now()-a[5])>60000)throw Error('SIGNATURE');
+  const value=a[6],age=Math.max(0,Date.now()-a[5]);if(Number.isInteger(value.ttl))value.ttl-=age;
+  return value;
+ }finally{clearTimeout(timer);if(session===s&&s.pending===p)s.pending=null;}
+}
+function initAuth(){
+ $('login').onclick=start;$('generate').onclick=()=>{if(session||loadingKey)return;$('key').value=random();$('authStatus').textContent='Скопируй этот новый ключ в свойство MC09_DIRECT_KEY. Не отправляй в чат.';};
+ $('copyKey').onclick=async()=>{try{if(HEX.test($('key').value)){await navigator.clipboard.writeText($('key').value);$('authStatus').textContent='Ключ скопирован.';}}catch{$('authStatus').textContent='Скопируй ключ вручную.'}};
+ $('goSystem').onclick=goSystem;
+}
 const view=document.querySelector('#view'),msg=document.querySelector('#msg');let epoch=0,timer,renew,requestTimer,busy=false,selected=0,deadline=0,lastPayload=null;
 const labels=['Главная','Календарь','Контент','Аналитика','Финансы','Система'];
-function hide(reason='Данные скрыты'){clearCover();abortRequests();epoch++;clearTimeout(timer);clearTimeout(renew);clearTimeout(requestTimer);busy=false;deadline=0;lastPayload=null;view.replaceChildren();resetNav();msg.textContent=reason;syncChrome()}
+function hide(reason='Данные скрыты'){clearCover();abortRequests();epoch++;clearTimeout(timer);clearTimeout(renew);clearTimeout(requestTimer);busy=false;deadline=0;snapshotEnd=0;lastPayload=null;view.replaceChildren();resetNav();msg.textContent=reason;syncChrome()}
 function add(parent,type,text,cls=''){const e=document.createElement(type);e.textContent=text;e.className=cls;parent.append(e);return e}
 function statusLabel(s){return s==='UNKNOWN'?'Нет подтверждённых данных':s}
 function platformLabel(p){return typeof p.manualAt==='string'?'Опубликовано вручную · '+p.manualAt+' МСК':p.queuePublished===true?'Опубликовано по очереди · отправка не подтверждена':statusLabel(p.status)}
@@ -68,7 +93,7 @@ function requestCover(item,box,button,note,id,stamp){
   active.timer=setTimeout(()=>{if(coverActive===active)clearCover();},left);
  };
  const timeout=setTimeout(()=>finish(null),12000);
- try{rpc('coverPreview',[id,stamp]).then(finish,()=>finish(null))}catch{finish(null)}
+ try{rpc('coverPreview',[id,stamp]).then(finish,e=>{if(session&&['DENIED','SIGNATURE','FORMAT'].includes(e?.message))endSession('Доступ закрыт. Данные скрыты.');finish(null)})}catch{finish(null)}
 }
 function draw(x){clearCover();
  const opened=new Set(Array.from(view.querySelectorAll('details[open]')).map(e=>e.querySelector('summary')?.textContent));const y=window.scrollY;
@@ -161,12 +186,28 @@ function drawDetails(panels,d,metrics,filters,stamp){
 }
 function applySnapshot(x){
  if(!x||x.mode!=='VIEW_21'||x.scope!=='JBR/main'||x.send!==false||x.reserve!=='UNKNOWN'||!Number.isInteger(x.ttl)||x.ttl<=0||x.ttl>30000||!Number.isFinite(x.end)||x.end<=Date.now()){stale('Нет свежего подтверждённого снимка');return false;}
- try{const payload=JSON.stringify({...x,ttl:undefined});if(payload!==lastPayload)draw(x);lastPayload=payload;lastStamp=x.stamp;syncChrome();deadline=x.end;msg.textContent='Снимок от '+x.stamp;clearTimeout(timer);timer=setTimeout(()=>stale('Снимок устарел'),Math.max(0,deadline-Date.now()));return true;}catch{hide('Некорректный снимок');return false;}
+ try{const payload=JSON.stringify({...x,ttl:undefined});if(payload!==lastPayload)draw(x);lastPayload=payload;lastStamp=x.stamp;deadline=snapshotEnd=Math.min(x.end,Date.now()+300000);linkState='connected';msg.textContent='Снимок от '+x.stamp;$('authStatus').textContent='Подключено · только просмотр';syncChrome();clearTimeout(timer);timer=setTimeout(()=>{if(Date.now()>=snapshotEnd&&snapshotEnd){lastStamp='';hide('Снимок устарел. Данные скрыты.');scheduleRefresh();}},Math.max(0,deadline-Date.now()));return true;}catch{hide('Некорректный снимок');return false;}
 }
-function scheduleRefresh(){clearTimeout(renew);if(accessToken)renew=setTimeout(refresh,60000);}
-function refresh(){if(busy||!accessToken||document.hidden||!navigator.onLine)return;if(session?.pending){scheduleRefresh();return;}if(session?.popup.closed){lost();return;}busy=true;const token=++epoch;clearTimeout(renew);rpc('dashboard',[]).then(x=>{if(token===epoch)applySnapshot(x);},()=>{if(token===epoch)stale('Обновление не удалось');}).finally(()=>{if(token===epoch){busy=false;scheduleRefresh();}});}
-window.addEventListener('offline',()=>{stale('Нет сети');clearTimeout(renew)});window.addEventListener('pagehide',endSession);window.addEventListener('online',refresh);window.addEventListener('pageshow',()=>{if(accessToken)refresh()});document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(accessToken)refresh()}else clearCover()});
-document.querySelector('#load').onclick=()=>{if(accessToken)refresh();else if(!session){$('authOptions').open=true;start();}};
+function scheduleRefresh(){clearTimeout(renew);if(session)renew=setTimeout(refresh,60000);}
+function refresh(){
+ if(busy||!session||document.hidden)return;
+ if(snapshotEnd&&Date.now()>=snapshotEnd){lastStamp='';hide('Снимок устарел. Данные скрыты.');}
+ if(!navigator.onLine){stale('Нет сети');return;}
+ if(session.pending){scheduleRefresh();return;}
+ const s=session,token=++epoch;busy=true;clearTimeout(renew);syncChrome();
+ if(!lastPayload)msg.textContent='Получаем данные…';
+ rpc('dashboard',[]).then(x=>{if(session!==s||token!==epoch)return;if(applySnapshot(x)){if($('remember').checked&&!s.remembered)rememberConnection(s);if(s.jump){s.jump=false;document.querySelectorAll('#tabs button')[0]?.click();}}},e=>{
+ if(session!==s||token!==epoch)return;
+ if(e?.message==='DENIED'){endSession('Сервер отклонил запрос (DENIED). Данные скрыты.');return;}
+ if(['SIGNATURE','FORMAT'].includes(e?.message)){endSession('Ответ сервера не подтверждён. Данные скрыты.');return;}
+ stale('Не удалось обновить. Повторим автоматически.');
+ }).finally(()=>{if(session===s&&token===epoch){busy=false;scheduleRefresh();syncChrome();}});
+}
+window.addEventListener('offline',()=>{stale('Нет сети');clearTimeout(renew)});
+window.addEventListener('pagehide',()=>{resumeOnShow=!!session&&!!savedConfig;endSession('Данные скрыты до возвращения в приложение.');});
+window.addEventListener('online',refresh);window.addEventListener('pageshow',()=>{if(session)refresh();else if(resumeOnShow){resumeOnShow=false;resumeSaved();}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(session)refresh();}else clearCover()});
+$('load').onclick=()=>{if(session)refresh();else if(savedConfig)resumeSaved();else goSystem();};
 
 let reg=null, applying=false, checking=false, applyTimer=null, checkText='Регистрация не подтверждена', lastCheck='—';
 const install=document.querySelector('#install');let promptEvent=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();promptEvent=e;install.hidden=false});install.addEventListener('click',async()=>{if(!promptEvent)return;const e=promptEvent;promptEvent=null;install.hidden=true;try{await e.prompt();await e.userChoice}catch{$('installHelp').textContent='Установка не подтверждена. Используй меню браузера.'}});addEventListener('appinstalled',()=>{promptEvent=null;install.hidden=true;updateRunMode()});
@@ -196,14 +237,14 @@ if('serviceWorker' in navigator){
 
 function resetNav(){for(const [i,b] of Array.from(document.querySelectorAll('#tabs button')).entries())b.onclick=()=>{selected=i;for(const [j,t] of Array.from(document.querySelectorAll('#tabs button')).entries())t.setAttribute('aria-current',j===i?'page':'false');syncChrome();window.scrollTo(0,0);};}
 function syncChrome(){
- const data=!!lastPayload;
- $('authOptions').hidden=data&&selected!==5&&!!accessToken;
- $('auth').classList.toggle('compact',data&&selected!==5&&!!accessToken);
- $('logout').classList.toggle('secondary',data&&selected!==5&&!!accessToken);
- $('updates').hidden=selected!==5&&data;
- $('emptyView').hidden=data||selected===0||selected===5;
- $('authStatus').hidden=data&&selected!==5&&!!accessToken;
- if(data&&selected!==5&&accessToken)$('login').hidden=true;else $('login').hidden=false;
+ $('auth').hidden=selected!==5;$('updates').hidden=selected!==5;
+ $('authOptions').hidden=false;
+ $('emptyView').hidden=true;
+ $('goSystem').hidden=!!session||selected===5;
+ $('login').hidden=!!session;$('login').disabled=loadingKey;
+ $('logout').hidden=!session;
+ $('endpoint').disabled=!!session||loadingKey;$('key').disabled=!!session||loadingKey;$('generate').disabled=!!session||loadingKey;
+ $('load').disabled=busy||loadingKey;
 }
 const standaloneQuery=window.matchMedia('(display-mode: standalone)');
 function updateRunMode(){
@@ -214,13 +255,11 @@ function updateRunMode(){
 }
 standaloneQuery.addEventListener?.('change',updateRunMode);
 updateRunMode();
-// Only a non-extractable, verify-only CryptoKey plus the owner-only URL may be
-// retained on this device after explicit opt-in and a successful signed snapshot.
-// No snapshots, content, raw secret, auth token or Google credentials are stored.
-let savedConfig=null,dbQueue=Promise.resolve(),prefsGeneration=0;
-function validVerifyKey(k){return !!k&&k.type==='secret'&&k.extractable===false&&k.algorithm?.name==='HMAC'&&k.algorithm?.hash?.name==='SHA-256'&&k.usages?.length===1&&k.usages[0]==='verify'}
+// Direct access key is distinct from the RC6 verification key.
+// Retain only address + non-exportable sign/verify key after opt-in and valid signed read.
+let savedConfig=null,dbQueue=Promise.resolve(),prefsGeneration=0,loadingKey=false;
 function prefs(mode,value){return new Promise((resolve,reject)=>{
- const req=indexedDB.open('media-control-device-v1',1);
+ const req=indexedDB.open('media-control-direct-v1',1);
  req.onupgradeneeded=()=>req.result.createObjectStore('connection');
  req.onerror=()=>reject(req.error);req.onblocked=()=>reject(Error('blocked'));
  req.onsuccess=()=>{const db=req.result;let tx;try{
@@ -233,11 +272,11 @@ function queuedPrefs(mode,value){const work=dbQueue.then(()=>prefs(mode,value));
 async function rememberConnection(s){
  const generation=prefsGeneration;
  try{
- const record={url:endpoint($('endpoint').value).href,key:verificationKey};
- if(!validVerifyKey(record.key)||session!==s||!$('remember').checked)return;
+ const record={url:s.url,key:s.key};
+ if(!validDirectKey(record.key)||session!==s||!$('remember').checked)return;
  await queuedPrefs('put',record);
  if(generation!==prefsGeneration)return;
- savedConfig=record;$('forget').hidden=false;
+ savedConfig=record;s.remembered=true;$('forget').hidden=false;
  }catch{$('remember').checked=false;$('authStatus').textContent='Не удалось запомнить подключение. Текущий сеанс работает.';}
 }
 async function forgetConnection(){
@@ -247,16 +286,18 @@ async function forgetConnection(){
  catch{$('forget').hidden=false;$('authStatus').textContent='Не удалось удалить настройки. Повтори или очисти данные сайта.'}
 }
 $('forget').onclick=forgetConnection;
-$('remember').onchange=()=>{if(!$('remember').checked){prefsGeneration++;savedConfig=null;$('forget').hidden=true;queuedPrefs('delete').catch(()=>{$('forget').hidden=false;$('authStatus').textContent='Не удалось удалить сохранённые настройки.';});}else if($('remember').checked&&accessToken&&lastPayload)rememberConnection(session);};
+$('remember').onchange=()=>{if(!$('remember').checked){prefsGeneration++;savedConfig=null;$('forget').hidden=true;queuedPrefs('delete').catch(()=>{$('forget').hidden=false;$('authStatus').textContent='Не удалось удалить сохранённые настройки.';});if(session)session.remembered=false;}else if($('remember').checked&&session&&lastPayload)rememberConnection(session);};
+function resumeSaved(){if(session||!savedConfig||loadingKey)return;try{newSession(savedConfig.url,savedConfig.key);if(session)session.remembered=true;}catch{goSystem();}}
 async function restoreConnection(){
- const generation=prefsGeneration;
+ const generation=prefsGeneration;loadingKey=true;syncChrome();
  try{const r=await queuedPrefs('read');if(generation!==prefsGeneration||session)return;
- if(r&&validVerifyKey(r.key)){const u=endpoint(r.url);savedConfig=r;verificationKey=r.key;if(!$('endpoint').value)$('endpoint').value=u.href;$('remember').checked=true;$('forget').hidden=false;$('authStatus').textContent='Подключение запомнено. Подтверди просмотр через Google.';$('authOptions').open=false;}
- else $('authOptions').open=true;
+ if(r&&validDirectKey(r.key)){const u=endpoint(r.url);savedConfig={...r,url:u.href};$('endpoint').value=u.href;$('remember').checked=true;$('forget').hidden=false;$('authStatus').textContent='Подключение запомнено.';$('authOptions').open=false;}
+ else{$('authOptions').open=true;}
  }catch{$('authOptions').open=true;}
+ finally{loadingKey=false;syncChrome();if(savedConfig)resumeSaved();}
 }
 
 resetNav();
-document.querySelector('#logout').onclick=endSession;
+document.querySelector('#logout').onclick=()=>forgetConnection();
 document.querySelector('#checkUpdate').onclick=updateShell;
 function connection(){document.querySelector('#offline').hidden=navigator.onLine;refreshChecks();}addEventListener('online',connection);addEventListener('offline',connection);connection();initAuth();syncChrome();restoreConnection();
