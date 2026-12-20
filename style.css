@@ -156,3 +156,19 @@ header .brand small{font-size:11px}header #load{font-size:13px;flex:none;padding
 .mc-an-detail{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}.mc-an-detail>div{padding:9px;background:#f0f5f6;border-radius:9px}.mc-an-detail b{font-size:14px}.mc-an-detail small{font-size:11px}
 .mc-an-history-row{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:5px;padding:7px 0;border-top:1px solid #e1eaeb;font-size:12px;font-variant-numeric:tabular-nums}
 @media(min-width:520px){.mc-an-audience-tile small{font-size:12px}}
+
+/* RC7 system: separate confirmed connection and queue status from unverified health. */
+.mc-sys-hero{background:var(--navy);color:white}.mc-sys-hero h2{color:#d4f5ec}
+.mc-sys-hero small{color:#c6d6e0;line-height:1.35;font-size:12px}
+.mc-sys-state{display:block;font-size:23px;margin:6px 0;line-height:1.2;color:#fff}.mc-sys-state.ok{color:#75e8cc}.mc-sys-state.warn{color:#ffd39e}
+.mc-sys-hero-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.mc-sys-network{font-size:11px;background:#ffffff16;color:#dcfaf4;border-radius:20px;padding:5px 9px}
+.mc-sys-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:10px 0}
+.mc-sys-tile{background:#edf5f5;border-radius:12px;padding:9px;min-width:0}.mc-sys-num{font-size:25px;display:block;font-variant-numeric:tabular-nums}.mc-sys-num.critical{color:#a73527}.mc-sys-num.neutral{color:#995309}.mc-sys-tile small{font-size:11px}
+.mc-sys-row,.mc-sys-source{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-top:1px solid #e1eaeb;font-size:13px}
+.mc-sys-row span{color:var(--muted);font-size:12px;text-align:right}.mc-sys-source>div,.mc-sys-source>b{min-width:0;flex:1}
+.mc-sys-source small{font-size:11px;margin-top:3px}.mc-sys-source .tag{font-size:10px;padding:4px 7px;flex-shrink:0;max-width:45%;text-align:right}
+.mc-sys-action{width:100%;margin-top:8px}
+#auth #logout{background:#edf2f4;color:#495c6e;font-size:12px;padding:8px 10px;min-height:36px}
+#auth #authStatus{font-size:12px}
+#updates{background:#fff;margin:12px 0;padding:10px 14px;border-radius:16px}
+#updates p{font-size:13px;color:var(--muted)}
