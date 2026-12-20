@@ -119,11 +119,26 @@ function drawHome(panel,x,entries,cards,goCalendar,openCard){
  x.metrics.forEach((v,i)=>{let c=add(pair,'div','');add(c,'h3',i?'Telegram':'MAX');add(c,'strong',v.value??'—','mc-big');add(c,'small',v.at||'Нет замера');if(v.stale)add(c,'small','Замер устарел','mc-stale')});
  const b=add(panel,'article','');add(b,'h2','Публикации по очередям');
  const today=x.stamp.slice(0,10),t=entries.filter(e=>e.day===today||e.day===today.slice(0,5));
+ const dayNumber=d=>Date.UTC(Number(d.slice(6)),Number(d.slice(3,5))-1,Number(d.slice(0,2)));
+ const todayNumber=dayNumber(today);
+ const planned=entries.filter(e=>{
+  if(!e.time||!e.day||['Отменено','Опубликовано'].includes(e.status))return false;
+  if(e.day.length===10)return dayNumber(e.day)>todayNumber;
+  if(e.day.length!==5)return false;
+  // A short date belongs to the nearest year in this short schedule window.
+  const possible=[-1,0,1].map(offset=>dayNumber(e.day+'.'+(Number(today.slice(6))+offset)));
+  possible.sort((a,b)=>Math.abs(a-todayNumber)-Math.abs(b-todayNumber));
+  return possible[0]>todayNumber;
+ });
+ const materials=new Set(planned.map(e=>e.id)).size;
+ const sends=new Set(planned.map(e=>e.id+'|'+e.i)).size;
  const grid=add(b,'div','','mc-kpis');
- for(const [label,value] of [['Будущих дней',x.days],['Материалов',x.days*2],['Сегодня опубликовано',t.length?t.filter(e=>e.status==='Опубликовано').length+' / '+t.length:'—']]){
+ for(const [label,value] of [['Будущих дней',x.days],['Материалов в плане',materials],['Отправок в плане',sends]]){
   const el=add(grid,'div','');add(el,'strong',value,'mc-kpi');add(el,'small',label);
  }
- add(b,'small','Сегодня — записи площадок по очередям. Полный резерв не подтверждён.','mc-note');
+ const todayByPlatform=i=>{const rows=t.filter(e=>e.i===i);return rows.length?rows.filter(e=>e.status==='Опубликовано').length+' из '+rows.length:'нет записей';};
+ add(b,'p','Сегодня опубликовано: MAX — '+todayByPlatform(0)+'; Telegram — '+todayByPlatform(1)+'.');
+ add(b,'small','План — по будущим датам отображаемого расписания. Полный резерв не подтверждён.','mc-note');
  const issues=entries.filter(e=>['Ошибка','Просрочено'].includes(e.status));
  const unknown=entries.filter(e=>e.status==='UNKNOWN');
  const c=add(panel,'article','');add(c,'h2','Требуют внимания');
