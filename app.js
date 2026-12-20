@@ -250,14 +250,82 @@ function drawCalendar(panel,x,entries,cards,openCard){
  }
  render();return render;
 }
-function drawAudienceBars(parent,list){
- const rows=list.slice(0,7).reverse();if(!rows.length)return;
- const max=Math.max(1,...rows.filter(h=>Number.isFinite(h.value)).map(h=>h.value));
- const box=add(parent,'div','','mc-bars');add(box,'small','Последние '+rows.length+' замеров');
- for(const h of rows){const row=add(box,'div','','mc-bar-row');add(row,'span',h.at.slice(0,5));
-  if(Number.isFinite(h.value)){const meter=add(row,'meter','');meter.min=0;meter.max=max;meter.value=h.value;meter.setAttribute('aria-label',h.at+' · '+h.value);add(row,'b',h.value);}
-  else{add(row,'span','Нет замера','mc-missing');add(row,'b','—');}
+// Audience chart uses confirmed daily measurements only; no synthetic zeroes.
+let audiencePeriod='7',audienceDay='';
+function audienceSeries(history,stamp,period){
+ const end=calendarDateKey(stamp.slice(0,10),stamp),endMs=Date.parse(end),dayMs=86400000;
+ const byPlatform={MAX:new Map(),Telegram:new Map()};
+ for(const h of history){
+  if(!byPlatform[h.platform]||!Number.isFinite(h.value)||h.value<0)continue;
+  const key=calendarDateKey(h.at?.slice(0,10),stamp);
+  if(!key||key>end)continue;
+  const map=byPlatform[h.platform],previous=map.get(key);
+  if(!previous||viewDateKey(h.at)>viewDateKey(previous.at))map.set(key,h);
  }
+ const earliest=[...byPlatform.MAX.keys(),...byPlatform.Telegram.keys()].sort()[0]||end;
+ const start=period==='all'?earliest:new Date(endMs-Number(period)*dayMs).toISOString().slice(0,10);
+ const dates=[...new Set([...byPlatform.MAX.keys(),...byPlatform.Telegram.keys()])].filter(k=>k>=start&&k<=end).sort();
+ return {start,end,dates,byPlatform};
+}
+function drawAudiencePlot(canvas,series,active){
+ const ctx=canvas.getContext('2d');if(!ctx)return;
+ const W=canvas.width,H=canvas.height,L=53,R=20,T=18,B=43;
+ const from=Date.parse(series.start),to=Date.parse(series.end),day=86400000;
+ const span=Math.max(day,to-from),x=k=>L+(W-L-R)*(Date.parse(k)-from)/span;
+ const vals=series.dates.flatMap(k=>['MAX','Telegram'].map(p=>series.byPlatform[p].get(k)?.value).filter(Number.isFinite));
+ const maximum=Math.max(1,...vals),step=Math.max(1,Math.ceil(maximum/4)),top=step*4;
+ const y=v=>T+(H-T-B)*(1-v/top);
+ ctx.clearRect(0,0,W,H);ctx.font='20px system-ui, sans-serif';ctx.textBaseline='middle';
+ for(let i=0;i<=4;i++){const value=i*step,yy=y(value);ctx.strokeStyle='#dce6e9';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(L,yy);ctx.lineTo(W-R,yy);ctx.stroke();ctx.fillStyle='#586878';ctx.textAlign='right';ctx.fillText(String(value),L-9,yy);}
+ const labels=new Set();for(let i=0;i<=3;i++)labels.add(new Date(from+Math.round((to-from)/day*i/3)*day).toISOString().slice(0,10));
+ [...labels].forEach((k,i)=>{ctx.fillStyle='#586878';ctx.textAlign=i===0?'left':i===labels.size-1?'right':'center';ctx.fillText(k.slice(5).split('-').reverse().join('.'),x(k),H-17);});
+ if(active){ctx.strokeStyle='#8494a2';ctx.lineWidth=1.5;ctx.setLineDash([5,5]);ctx.beginPath();ctx.moveTo(x(active),T);ctx.lineTo(x(active),H-B);ctx.stroke();ctx.setLineDash([]);}
+ for(const [name,color] of [['MAX','#007b6d'],['Telegram','#376bb1']]){
+  let last=null;ctx.strokeStyle=color;ctx.lineWidth=3.5;ctx.lineJoin='round';ctx.beginPath();
+  for(const key of series.dates){const h=series.byPlatform[name].get(key);if(!h){last=null;continue;}const px=x(key),py=y(h.value);if(last&&Date.parse(key)-Date.parse(last)===day)ctx.lineTo(px,py);else ctx.moveTo(px,py);last=key;}
+  ctx.stroke();
+  for(const key of series.dates){const h=series.byPlatform[name].get(key);if(!h)continue;ctx.fillStyle=color;ctx.beginPath();ctx.arc(x(key),y(h.value),key===active?6:3.5,0,Math.PI*2);ctx.fill();}
+ }
+}
+function drawAudience(parent,history,metrics,stamp){
+ const block=add(parent,'article','','mc-analytics-audience');add(block,'h2','Аудитория');
+ const modes=add(block,'div','','mc-an-period');
+ const buttons=[['7','7 дней'],['30','30 дней'],['all','Всё время']].map(([value,label])=>{const b=add(modes,'button',label);b.type='button';b.onclick=()=>{audiencePeriod=value;audienceDay='';render();};return [value,b];});
+ const body=add(block,'div','');
+ const fmt=n=>n.toLocaleString('ru-RU');const display=k=>k.split('-').reverse().join('.');
+ function render(){
+  body.replaceChildren();for(const [v,b] of buttons)b.setAttribute('aria-pressed',String(v===audiencePeriod));
+  const series=audienceSeries(history,stamp,audiencePeriod);
+  add(body,'small',display(series.start)+' — '+display(series.end)+' · МСК','mc-an-range');
+  const kpis=add(body,'div','','mc-an-audience-pair');
+  for(const [i,name] of ['MAX','Telegram'].entries()){
+   const metric=metrics[i],tile=add(kpis,'div','','mc-an-audience-tile '+(i?'telegram':'max'));
+   add(tile,'h3',name);add(tile,'strong',Number.isFinite(metric?.value)?fmt(metric.value):'—','mc-an-number');
+   const first=series.byPlatform[name].get(series.start),last=series.byPlatform[name].get(series.end);
+   if(first&&last&&series.start!==series.end){const diff=last.value-first.value;add(tile,'b',(diff>0?'+':'')+fmt(diff)+' за период','mc-an-delta '+(diff>0?'positive':diff<0?'negative':'neutral'));}
+   else add(tile,'small','Нет замера на обе границы периода');
+   add(tile,'small',metric?.at?'Замер: '+metric.at:'Нет замера');
+   if(metric?.stale)add(tile,'small','Замер устарел','mc-stale');
+  }
+  if(!series.dates.length){add(body,'p','Нет подтверждённых замеров за период.');return;}
+  if(!series.dates.includes(audienceDay))audienceDay=series.dates.at(-1);
+  const legend=add(body,'div','','mc-an-legend');
+  for(const [name,cls] of [['MAX','max'],['Telegram','telegram']]){const e=add(legend,'span','');add(e,'i','','mc-an-dot '+cls);add(e,'span',name);}
+  const plot=add(body,'canvas','','mc-an-plot');plot.width=640;plot.height=280;plot.setAttribute('role','img');plot.setAttribute('aria-label','Динамика аудитории MAX и Telegram; точные значения доступны в выборе даты ниже.');
+  const dates=add(body,'div','','mc-an-date');const lab=add(dates,'label','Замер на дату');lab.htmlFor='audience-date';
+  const select=add(dates,'select','');select.id='audience-date';
+  for(const k of [...series.dates].reverse()){const opt=add(select,'option',display(k));opt.value=k;}
+  select.value=audienceDay;
+  const detail=add(body,'div','','mc-an-detail');detail.setAttribute('role','status');
+  function point(){detail.replaceChildren();drawAudiencePlot(plot,series,audienceDay);for(const name of ['MAX','Telegram']){const h=series.byPlatform[name].get(audienceDay),cell=add(detail,'div','');add(cell,'b',name+' · '+(h?fmt(h.value):'—'));add(cell,'small',h?'Замер '+h.at.slice(11)+' МСК':'Нет замера');}}
+  select.onchange=()=>{audienceDay=select.value;point();};
+  plot.onclick=ev=>{const r=plot.getBoundingClientRect();const ratio=Math.max(0,Math.min(1,((ev.clientX-r.left)/r.width*640-53)/(640-53-20)));const target=Date.parse(series.start)+ratio*Math.max(86400000,Date.parse(series.end)-Date.parse(series.start));audienceDay=[...series.dates].sort((a,b)=>Math.abs(Date.parse(a)-target)-Math.abs(Date.parse(b)-target))[0];select.value=audienceDay;point();};
+  point();
+  add(body,'small','Подписчики по последнему замеру каждого дня. Пропущенные дни не соединяются; прирост — разница фактических замеров на границах периода.','mc-note');
+  const table=add(body,'details','');add(table,'summary','Все замеры за период · '+series.dates.length+' дн.');
+  for(const k of [...series.dates].reverse()){const row=add(table,'div','','mc-an-history-row');add(row,'b',display(k));for(const name of ['MAX','Telegram']){const h=series.byPlatform[name].get(k);add(row,'span',name+' '+(h?fmt(h.value):'—'));}}
+ }
+ render();
 }
 // Read-only views display: the source already admits one confirmed chronological
 // MAX measurement per publication. No new source or measurement is introduced.
@@ -429,20 +497,7 @@ function drawDetails(panels,d,metrics,filters,stamp,openCard){
  }
  reset.onclick=()=>{search.value='';group.value='';platform.value='';status.value='';filter();};
  search.addEventListener('input',filter);[group,platform,status].forEach(e=>e.addEventListener('change',filter));filter();
- const stats=add(panels[3],'article','');add(stats,'h2','История аудитории');
- for(const name of ['MAX','Telegram']){
-  const section=add(stats,'section','','mc-audience-chart');add(section,'h3',name);const list=d.history.filter(h=>h.platform===name);
-  drawAudienceBars(section,list);
-  const p=add(section,'details','');add(p,'summary','Все замеры и динамика · '+name);
-  if(!list.length)add(p,'p','Нет подтверждённых замеров');
-  list.forEach(h=>add(p,'p',h.at+' · '+(h.value??'Нет данных')));
-  const latest=metrics[name==='MAX'?0:1];
-  if(Number.isFinite(latest.value)&&!latest.stale&&latest.at){const date=latest.at.slice(0,10),[day,month,year]=date.split('.').map(Number);
-   for(const n of [1,7,30]){const past=new Date(Date.UTC(year,month-1,day-n)).toISOString().slice(0,10).split('-').reverse().join('.');
-    const prev=list.find(h=>h.at.slice(0,10)===past);
-    add(p,'small',n+' дн.: '+(prev&&Number.isFinite(prev.value)?String(latest.value-prev.value):'Нет данных'));}
-  }else add(p,'small','Динамика недоступна — нет свежего достоверного замера');
- }
+ drawAudience(panels[3],d.history,metrics,stamp);
  drawPostViews(panels[3],d,openCard);
  const fin=add(panels[4],'article','');add(fin,'h2','Финансы');
  const rub=n=>!Number.isFinite(n)?'Нет данных':(n/100).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽';
