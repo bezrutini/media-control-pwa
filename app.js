@@ -1,6 +1,6 @@
 'use strict';
 const AUD='https://bezrutini.github.io',HEX=/^[a-f0-9]{64}$/,enc=new TextEncoder(),REQ='MC09_DIRECT_REQ/1',RES='MC09_DIRECT_RES/1';
-let session=null,accessToken=null,lastStamp='',snapshotEnd=0,linkState='disconnected',lastSent=0,resumeOnShow=false;
+let session=null,accessToken=null,lastStamp='',snapshotEnd=0,linkState='disconnected',lastSent=0,resumeBlocked=false;
 const $=id=>document.getElementById(id);
 function bytesHex(bytes){return Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('')}
 function random(){return bytesHex(crypto.getRandomValues(new Uint8Array(32)))}
@@ -23,7 +23,7 @@ async function start(){
   if(raw){if(!HEX.test(raw))throw Error('key');key=await crypto.subtle.importKey('raw',enc.encode(raw),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);}
   else if(savedConfig?.url===url)key=savedConfig.key;
   else throw Error('key');
-  $('key').value='';newSession(url,key,true);
+  $('key').value='';resumeBlocked=false;newSession(url,key,true);
  }catch{$('authOptions').open=true;$('authStatus').textContent='Проверь отдельный адрес RC7 и ключ доступа.';msg.textContent='Подключение не настроено';}
  finally{loadingKey=false;syncChrome()}
 }
@@ -93,7 +93,7 @@ function requestCover(item,box,button,note,id,stamp){
   active.timer=setTimeout(()=>{if(coverActive===active)clearCover();},left);
  };
  const timeout=setTimeout(()=>finish(null),12000);
- try{rpc('coverPreview',[id,stamp]).then(finish,e=>{if(session&&['DENIED','SIGNATURE','FORMAT'].includes(e?.message))endSession('Доступ закрыт. Данные скрыты.');finish(null)})}catch{finish(null)}
+ try{rpc('coverPreview',[id,stamp]).then(finish,e=>{if(session&&['DENIED','SIGNATURE','FORMAT'].includes(e?.message)){resumeBlocked=true;endSession('Доступ закрыт. Данные скрыты.');}finish(null)})}catch{finish(null)}
 }
 function draw(x){clearCover();
  const opened=new Set(Array.from(view.querySelectorAll('details[open]')).map(e=>e.querySelector('summary')?.textContent));const y=window.scrollY;
@@ -186,7 +186,7 @@ function drawDetails(panels,d,metrics,filters,stamp){
 }
 function applySnapshot(x){
  if(!x||x.mode!=='VIEW_21'||x.scope!=='JBR/main'||x.send!==false||x.reserve!=='UNKNOWN'||!Number.isInteger(x.ttl)||x.ttl<=0||x.ttl>30000||!Number.isFinite(x.end)||x.end<=Date.now()){stale('Нет свежего подтверждённого снимка');return false;}
- try{const payload=JSON.stringify({...x,ttl:undefined});if(payload!==lastPayload)draw(x);lastPayload=payload;lastStamp=x.stamp;deadline=snapshotEnd=Math.min(x.end,Date.now()+300000);linkState='connected';msg.textContent='Снимок от '+x.stamp;$('authStatus').textContent='Подключено · только просмотр';syncChrome();clearTimeout(timer);timer=setTimeout(()=>{if(Date.now()>=snapshotEnd&&snapshotEnd){lastStamp='';hide('Снимок устарел. Данные скрыты.');scheduleRefresh();}},Math.max(0,deadline-Date.now()));return true;}catch{hide('Некорректный снимок');return false;}
+ try{const payload=JSON.stringify({...x,ttl:undefined});if(payload!==lastPayload)draw(x);lastPayload=payload;lastStamp=x.stamp;deadline=snapshotEnd=Math.min(x.end,Date.now()+300000);linkState='connected';msg.textContent='Снимок от '+x.stamp;$('authStatus').textContent=session?.remembered?'Подключено · сохранено на устройстве':'Подключено · только просмотр';syncChrome();clearTimeout(timer);timer=setTimeout(()=>{if(Date.now()>=snapshotEnd&&snapshotEnd){lastStamp='';hide('Снимок устарел. Данные скрыты.');scheduleRefresh();}},Math.max(0,deadline-Date.now()));return true;}catch{hide('Некорректный снимок');return false;}
 }
 function scheduleRefresh(){clearTimeout(renew);if(session)renew=setTimeout(refresh,60000);}
 function refresh(){
@@ -198,16 +198,17 @@ function refresh(){
  if(!lastPayload)msg.textContent='Получаем данные…';
  rpc('dashboard',[]).then(x=>{if(session!==s||token!==epoch)return;if(applySnapshot(x)){if($('remember').checked&&!s.remembered)rememberConnection(s);if(s.jump){s.jump=false;document.querySelectorAll('#tabs button')[0]?.click();}}},e=>{
  if(session!==s||token!==epoch)return;
- if(e?.message==='DENIED'){endSession('Сервер отклонил запрос (DENIED). Данные скрыты.');return;}
- if(['SIGNATURE','FORMAT'].includes(e?.message)){endSession('Ответ сервера не подтверждён. Данные скрыты.');return;}
+ if(e?.message==='DENIED'){resumeBlocked=true;endSession('Сервер отклонил запрос (DENIED). Данные скрыты.');return;}
+ if(['SIGNATURE','FORMAT'].includes(e?.message)){resumeBlocked=true;endSession('Ответ сервера не подтверждён. Данные скрыты.');return;}
  stale('Не удалось обновить. Повторим автоматически.');
  }).finally(()=>{if(session===s&&token===epoch){busy=false;scheduleRefresh();syncChrome();}});
 }
 window.addEventListener('offline',()=>{stale('Нет сети');clearTimeout(renew)});
-window.addEventListener('pagehide',()=>{resumeOnShow=!!session&&!!savedConfig;endSession('Данные скрыты до возвращения в приложение.');});
-window.addEventListener('online',refresh);window.addEventListener('pageshow',()=>{if(session)refresh();else if(resumeOnShow){resumeOnShow=false;resumeSaved();}});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(session)refresh();}else clearCover()});
-$('load').onclick=()=>{if(session)refresh();else if(savedConfig)resumeSaved();else goSystem();};
+window.addEventListener('pagehide',()=>{endSession('Данные скрыты до возвращения в приложение.');});
+function resumeVisible(){if(document.hidden)return;if(session)refresh();else if(savedConfig&&!resumeBlocked)resumeSaved();}
+window.addEventListener('online',resumeVisible);window.addEventListener('pageshow',resumeVisible);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeVisible();else clearCover()});
+$('load').onclick=()=>{if(session)refresh();else if(savedConfig){resumeBlocked=false;resumeSaved();}else goSystem();};
 
 let reg=null, applying=false, checking=false, applyTimer=null, checkText='Регистрация не подтверждена', lastCheck='—';
 const install=document.querySelector('#install');let promptEvent=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();promptEvent=e;install.hidden=false});install.addEventListener('click',async()=>{if(!promptEvent)return;const e=promptEvent;promptEvent=null;install.hidden=true;try{await e.prompt();await e.userChoice}catch{$('installHelp').textContent='Установка не подтверждена. Используй меню браузера.'}});addEventListener('appinstalled',()=>{promptEvent=null;install.hidden=true;updateRunMode()});
@@ -229,7 +230,7 @@ async function updateShell(){
  checking=false;lastCheck=new Date().toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';refreshChecks();
 }
 if('serviceWorker' in navigator){
- navigator.serviceWorker.addEventListener('controllerchange',()=>{endSession();if(applying){applying=false;clearTimeout(applyTimer);location.reload();}else refreshChecks();});
+ navigator.serviceWorker.addEventListener('controllerchange',()=>{if(applying){endSession();applying=false;clearTimeout(applyTimer);location.reload();}else{refreshChecks();resumeVisible();}});
  navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(r=>{reg=r;checkText='Оболочка зарегистрирована';r.addEventListener('updatefound',()=>{watchInstall(r.installing);refreshChecks();});watchInstall(r.installing);refreshChecks();}).catch(()=>{checkText='Регистрация service worker не удалась';refreshChecks();});
 }else{checkText='Service worker не поддерживается';refreshChecks();}
 
@@ -274,9 +275,11 @@ async function rememberConnection(s){
  try{
  const record={url:s.url,key:s.key};
  if(!validDirectKey(record.key)||session!==s||!$('remember').checked)return;
+ $('authStatus').textContent='Сохраняем подключение…';
  await queuedPrefs('put',record);
  if(generation!==prefsGeneration)return;
  savedConfig=record;s.remembered=true;$('forget').hidden=false;
+ if(session===s)$('authStatus').textContent='Подключено · сохранено на устройстве';
  }catch{$('remember').checked=false;$('authStatus').textContent='Не удалось запомнить подключение. Текущий сеанс работает.';}
 }
 async function forgetConnection(){
@@ -287,14 +290,14 @@ async function forgetConnection(){
 }
 $('forget').onclick=forgetConnection;
 $('remember').onchange=()=>{if(!$('remember').checked){prefsGeneration++;savedConfig=null;$('forget').hidden=true;queuedPrefs('delete').catch(()=>{$('forget').hidden=false;$('authStatus').textContent='Не удалось удалить сохранённые настройки.';});if(session)session.remembered=false;}else if($('remember').checked&&session&&lastPayload)rememberConnection(session);};
-function resumeSaved(){if(session||!savedConfig||loadingKey)return;try{newSession(savedConfig.url,savedConfig.key);if(session)session.remembered=true;}catch{goSystem();}}
+function resumeSaved(){if(session||!savedConfig||loadingKey||document.hidden||resumeBlocked)return;try{newSession(savedConfig.url,savedConfig.key);if(session)session.remembered=true;}catch{goSystem();}}
 async function restoreConnection(){
  const generation=prefsGeneration;loadingKey=true;syncChrome();
  try{const r=await queuedPrefs('read');if(generation!==prefsGeneration||session)return;
  if(r&&validDirectKey(r.key)){const u=endpoint(r.url);savedConfig={...r,url:u.href};$('endpoint').value=u.href;$('remember').checked=true;$('forget').hidden=false;$('authStatus').textContent='Подключение запомнено.';$('authOptions').open=false;}
- else{$('authOptions').open=true;}
- }catch{$('authOptions').open=true;}
- finally{loadingKey=false;syncChrome();if(savedConfig)resumeSaved();}
+ else{$('authOptions').open=true;$('authStatus').textContent='Подключение не сохранено на этом устройстве.';}
+ }catch{$('authOptions').open=true;$('authStatus').textContent='Не удалось прочитать сохранённое подключение.';}
+ finally{loadingKey=false;syncChrome();if(savedConfig)resumeVisible();}
 }
 
 resetNav();
