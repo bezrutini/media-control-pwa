@@ -109,7 +109,11 @@ function scheduleEntries(x,cards){
 function statusChip(parent,status,label){
  return add(parent,'span',label||statusLabel(status),'tag '+(status==='Готово'||status==='Опубликовано'?'':status==='Ошибка'||status==='Просрочено'?'critical':status==='UNKNOWN'?'neutral':'warn'));
 }
-function drawHome(panel,x,entries,cards,goCalendar){
+function actionLink(parent,label,fn){const b=add(parent,'button',label,'mc-card-link mc-action-link');b.type='button';b.onclick=fn;return b;}
+let calendarFilter='all',calendarPlatform='all';
+function needsAttention(e){return ['Ошибка','Просрочено','UNKNOWN'].includes(e.status);}
+function issueHint(e){return e.status==='Просрочено'?'Слот прошёл. Сверь канал и очередь; не отправляй повторно без подтверждения.':e.status==='Ошибка'?'Сверь журнал отправки и канал. Причина ошибки в этом снимке недоступна.':'Нет подтверждённого статуса. Сверь канал и очередь; это не доказательство сбоя.';}
+function drawHome(panel,x,entries,cards,goCalendar,openCard){
  const a=add(panel,'article','','mc-hero');add(a,'h2','Аудитория');
  const pair=add(a,'div','','pair');
  x.metrics.forEach((v,i)=>{let c=add(pair,'div','');add(c,'h3',i?'Telegram':'MAX');add(c,'strong',v.value??'—','mc-big');add(c,'small',v.at||'Нет замера');if(v.stale)add(c,'small','Замер устарел','mc-stale')});
@@ -121,26 +125,48 @@ function drawHome(panel,x,entries,cards,goCalendar){
  }
  add(b,'small','Сегодня — записи площадок по очередям. Полный резерв не подтверждён.','mc-note');
  const issues=entries.filter(e=>['Ошибка','Просрочено'].includes(e.status));
- const unknown=entries.filter(e=>e.status==='UNKNOWN').length;
+ const unknown=entries.filter(e=>e.status==='UNKNOWN');
  const c=add(panel,'article','');add(c,'h2','Требуют внимания');
- if(!issues.length)add(c,'p','В отображаемом расписании нет ошибок и просроченных записей.');
- for(const e of issues.slice(0,4)){const row=add(c,'div','','mc-issue');add(row,'b',e.id+' · '+(e.i?'Telegram':'MAX'));statusChip(row,e.status);const title=cards.get(e.id)?.title;if(title)add(row,'small',title);}
- if(issues.length>4)add(c,'small','Ещё '+(issues.length-4)+' в расписании');
- if(unknown)add(c,'small','Неподтверждённых записей: '+unknown+'. Это не означает ошибку.');
- const btn=add(c,'button','Открыть календарь','mc-secondary');btn.type='button';btn.onclick=goCalendar;
+ const totals=add(c,'div','','mc-attention-totals');
+ add(totals,'b','Ошибки и просрочки: '+issues.length,issues.length?'mc-alert-text':'');
+ add(totals,'small','Без подтверждения: '+unknown.length);
+ if(!issues.length&&!unknown.length)add(c,'p','В отображаемом расписании нет проблемных записей.');
+ for(const e of [...issues,...unknown].slice(0,4)){
+  const row=add(c,'div','','mc-issue');const title=cards.get(e.id)?.title;
+  if(cards.has(e.id))actionLink(row,e.id+' · '+(e.i?'Telegram':'MAX'),()=>openCard(e.id,e.i));
+  else add(row,'b',e.id+' · '+(e.i?'Telegram':'MAX'));
+  statusChip(row,e.status);if(title)add(row,'small',title);add(row,'small',(e.day||'Без даты')+' '+e.time+' · '+issueHint(e),'mc-issue-hint');
+ }
+ if(issues.length+unknown.length>4)add(c,'small','Ещё '+(issues.length+unknown.length-4)+' в расписании');
+ const btn=add(c,'button',issues.length+unknown.length?'Все проблемные записи':'Открыть календарь','mc-secondary');btn.type='button';btn.onclick=()=>goCalendar(issues.length+unknown.length?'attention':'all');
 }
 function drawCalendar(panel,x,entries,cards,openCard){
  const today=x.stamp.slice(0,10);
  const tomorrow=new Date(Date.UTC(+today.slice(6),+today.slice(3,5)-1,+today.slice(0,2)+1)).toISOString().slice(0,10).split('-').reverse().join('.');
+ const controls=add(panel,'article','','mc-calendar-controls');
+ const fields=add(controls,'div','','mc-calendar-fields');
+ function filterField(label,options,current,onChange){
+  const wrap=add(fields,'label',label);const select=add(wrap,'select','');
+  for(const [v,t] of options){let o=add(select,'option',t);o.value=v;}
+  select.value=current;select.onchange=()=>{onChange(select.value);render();};return select;
+ }
+ const filter=filterField('Период и статус',[['all','Все записи'],['today','Сегодня'],['attention','Требуют внимания']],calendarFilter,v=>calendarFilter=v);
+ const platform=filterField('Площадка',[['all','Все'],['0','MAX'],['1','Telegram']],calendarPlatform,v=>calendarPlatform=v);
+ const count=add(controls,'small','');count.setAttribute('role','status');
+ const list=add(panel,'div','');
+ function render(){
+ list.replaceChildren();filter.value=calendarFilter;platform.value=calendarPlatform;
+ const shown=entries.filter(e=>(calendarPlatform==='all'||String(e.i)===calendarPlatform)&&(calendarFilter==='all'||(calendarFilter==='today'&&(e.day===today||e.day===today.slice(0,5)))||(calendarFilter==='attention'&&needsAttention(e))));
+ count.textContent='Записей площадок: '+shown.length+' из '+entries.length;
  const days=new Map();
- for(const e of entries){const d=e.day||'Без времени';if(!days.has(d))days.set(d,new Map());const group=days.get(d),key=e.id+'|'+e.time;if(!group.has(key))group.set(key,[]);group.get(key).push(e);}
+ for(const e of shown){const d=e.day||'Без времени';if(!days.has(d))days.set(d,new Map());const group=days.get(d),key=e.id+'|'+e.time;if(!group.has(key))group.set(key,[]);group.get(key).push(e);}
  const ordered=[...days.entries()];
  const known=d=>/^\d{2}\.\d{2}\.\d{4}$/.test(d)?d.slice(6)+d.slice(3,5)+d.slice(0,2):null;
  if(ordered.every(([d])=>known(d)||d==='Без времени'))ordered.sort(([a],[b])=>(known(a)||'99999999').localeCompare(known(b)||'99999999'));
- add(panel,'small','Расписание по данным очередей · МСК','mc-note');
- if(!ordered.length)add(panel,'article','Нет записей расписания.');
+ add(list,'small','Расписание по данным очередей · МСК','mc-note');
+ if(!ordered.length)add(list,'article','Нет записей по выбранным условиям.');
  for(const [day,slots] of ordered){
-  const block=add(panel,'article','','mc-day');
+  const block=add(list,'article','','mc-day');
   const label=day===today||day===today.slice(0,5)?'Сегодня · '+day:day===tomorrow||day===tomorrow.slice(0,5)?'Завтра · '+day:day;
   add(block,'h2',label);
   for(const group of [...slots.values()].sort((a,b)=>(a[0].time||'99:99').localeCompare(b[0].time||'99:99'))){
@@ -150,9 +176,11 @@ function drawCalendar(panel,x,entries,cards,openCard){
    if(card){const link=add(body,'button',card.title||e.id,'mc-card-link');link.type='button';link.onclick=()=>openCard(e.id);add(body,'small',e.id);}
    else add(body,'b',e.id);
    const tags=add(body,'div','','mc-tags');
-   for(const p of group)statusChip(tags,p.status,(p.i?'Telegram':'MAX')+' · '+statusLabel(p.status));
+   for(const p of group){statusChip(tags,p.status,(p.i?'Telegram':'MAX')+' · '+statusLabel(p.status));if(calendarFilter==='attention')add(body,'small',(p.i?'Telegram: ':'MAX: ')+issueHint(p),'mc-issue-hint');}
   }
  }
+ }
+ render();return render;
 }
 function drawAudienceBars(parent,list){
  const rows=list.slice(0,7).reverse();if(!rows.length)return;
@@ -174,16 +202,17 @@ function draw(x){clearCover();
  buttons.forEach((b,i)=>b.onclick=()=>{select(i);syncChrome();window.scrollTo(0,0);});select(selected);
  const cards=new Map((x.details?.cards||[]).map(c=>[c.id,c]));
  const entries=scheduleEntries(x,cards);
- const openCard=id=>{
+ const openCard=(id,platformIndex)=>{
   const field=view.querySelector('#content-search');if(!field)return;
   select(2);syncChrome();
   for(const name of ['content-group','content-platform','content-status']){const el=view.querySelector('#'+name);if(el)el.value='';}
+  const platformField=view.querySelector('#content-platform');if(platformField&&Number.isInteger(platformIndex))platformField.value=String(platformIndex);
   field.value=id;field.dispatchEvent(new Event('input'));
   const detail=Array.from(view.querySelectorAll('.content-card')).find(el=>!el.hidden&&el.querySelector('summary')?.textContent?.split(' · ')[0]===id);
   if(detail){detail.open=true;detail.scrollIntoView({block:'start'});}
  };
- drawHome(panels[0],x,entries,cards,()=>{select(1);syncChrome();window.scrollTo(0,0)});
- drawCalendar(panels[1],x,entries,cards,openCard);
+ drawHome(panels[0],x,entries,cards,filter=>{calendarFilter=filter;calendarPlatform='all';renderCalendar();select(1);syncChrome();window.scrollTo(0,0)},openCard);
+ const renderCalendar=drawCalendar(panels[1],x,entries,cards,openCard);
  const system=add(panels[5],'article','');add(system,'h2','Состояние источников');add(system,'p','Снимок от '+x.stamp);add(system,'p','Режим: только просмотр. Отправка отключена в этом интерфейсе.');add(system,'small','Резерв не подтверждён: обложки и выключатели не проверены. Состояние планировщика отдельно не подтверждено.');
  drawDetails(panels,x.details,x.metrics,filters,x.stamp);
  f.querySelectorAll('details').forEach(e=>{e.open=opened.has(e.querySelector('summary')?.textContent)});view.replaceChildren(f);
