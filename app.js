@@ -155,45 +155,98 @@ function drawHome(panel,x,entries,cards,goCalendar,openCard){
  if(issues.length+unknown.length>4)add(c,'small','Ещё '+(issues.length+unknown.length-4)+' в расписании');
  const btn=add(c,'button',issues.length+unknown.length?'Все проблемные записи':'Открыть календарь','mc-secondary');btn.type='button';btn.onclick=()=>goCalendar(issues.length+unknown.length?'attention':'all');
 }
+function calendarDateKey(raw,stamp){
+ const read=d=>{const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(d);if(!m)return null;
+  const dt=new Date(Date.UTC(+m[3],+m[2]-1,+m[1]));
+  return dt.getUTCFullYear()===+m[3]&&dt.getUTCMonth()===+m[2]-1&&dt.getUTCDate()===+m[1]?dt.toISOString().slice(0,10):null;};
+ if(typeof raw!=='string')return null;
+ const exact=read(raw);if(exact)return exact;
+ if(!/^\d{2}\.\d{2}$/.test(raw))return null;
+ const anchor=read(stamp.slice(0,10));if(!anchor)return null;
+ const y=+anchor.slice(0,4);
+ return [y-1,y,y+1].map(n=>read(raw+'.'+n)).filter(Boolean).sort((a,b)=>Math.abs(Date.parse(a)-Date.parse(anchor))-Math.abs(Date.parse(b)-Date.parse(anchor)))[0]||null;
+}
+let calendarDate='',calendarMonth='',calendarMode='grid';
 function drawCalendar(panel,x,entries,cards,openCard){
- const today=x.stamp.slice(0,10);
- const tomorrow=new Date(Date.UTC(+today.slice(6),+today.slice(3,5)-1,+today.slice(0,2)+1)).toISOString().slice(0,10).split('-').reverse().join('.');
- const controls=add(panel,'article','','mc-calendar-controls');
+ const today=calendarDateKey(x.stamp.slice(0,10),x.stamp);
+ const tomorrow=new Date(Date.parse(today)+86400000).toISOString().slice(0,10);
+ const dateLabel=k=>k.split('-').reverse().join('.');
+ const dates=entries.map(e=>({...e,dateKey:calendarDateKey(e.day,x.stamp)}));
+ const months=[...new Set([today,...dates.map(e=>e.dateKey).filter(Boolean)].map(k=>k.slice(0,7)))].sort();
+ if(!calendarDate||calendarDate.slice(0,7)<months[0]||calendarDate.slice(0,7)>months.at(-1))calendarDate=today;
+ if(!calendarMonth||calendarMonth<months[0]||calendarMonth>months.at(-1))calendarMonth=calendarDate.slice(0,7);
+ const controls=add(panel,'article','','mc-calendar-controls mc-calendar-panel');
  const fields=add(controls,'div','','mc-calendar-fields');
  function filterField(label,options,current,onChange){
   const wrap=add(fields,'label',label);const select=add(wrap,'select','');
   for(const [v,t] of options){let o=add(select,'option',t);o.value=v;}
   select.value=current;select.onchange=()=>{onChange(select.value);render();};return select;
  }
- const filter=filterField('Период и статус',[['all','Все записи'],['today','Сегодня'],['attention','Требуют внимания']],calendarFilter,v=>calendarFilter=v);
+ const filter=filterField('Период и статус',[['all','Все записи'],['today','Сегодня'],['attention','Требуют внимания']],calendarFilter,v=>{calendarFilter=v;if(v==='today'){calendarDate=today;calendarMonth=today.slice(0,7);}if(v==='attention')calendarMode='list';});
  const platform=filterField('Площадка',[['all','Все'],['0','MAX'],['1','Telegram']],calendarPlatform,v=>calendarPlatform=v);
- const count=add(controls,'small','');count.setAttribute('role','status');
+ const modes=add(controls,'div','','mc-cal-mode');
+ const modeButton=(label,value)=>{const b=add(modes,'button',label);b.type='button';b.onclick=()=>{calendarMode=value;render();};return b;};
+ const gridButton=modeButton('Календарь','grid'),listButton=modeButton('Список','list');
+ const calendar=add(controls,'div','','mc-cal-calendar');
+ const count=add(controls,'small','','mc-cal-count');count.setAttribute('role','status');
  const list=add(panel,'div','');
+ const monthsRu=['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+ const kinds=[['published','Опубликовано'],['ready','Готово'],['problem','Требует внимания'],['other','Другой статус']];
+ const kind=e=>needsAttention(e)?'problem':e.status==='Опубликовано'?'published':e.status==='Готово'?'ready':'other';
  function render(){
- list.replaceChildren();filter.value=calendarFilter;platform.value=calendarPlatform;
- const shown=entries.filter(e=>(calendarPlatform==='all'||String(e.i)===calendarPlatform)&&(calendarFilter==='all'||(calendarFilter==='today'&&(e.day===today||e.day===today.slice(0,5)))||(calendarFilter==='attention'&&needsAttention(e))));
- count.textContent='Записей площадок: '+shown.length+' из '+entries.length;
- const days=new Map();
- for(const e of shown){const d=e.day||'Без времени';if(!days.has(d))days.set(d,new Map());const group=days.get(d),key=e.id+'|'+e.time;if(!group.has(key))group.set(key,[]);group.get(key).push(e);}
- const ordered=[...days.entries()];
- const known=d=>/^\d{2}\.\d{2}\.\d{4}$/.test(d)?d.slice(6)+d.slice(3,5)+d.slice(0,2):null;
- if(ordered.every(([d])=>known(d)||d==='Без времени'))ordered.sort(([a],[b])=>(known(a)||'99999999').localeCompare(known(b)||'99999999'));
- add(list,'small','Расписание по данным очередей · МСК','mc-note');
- if(!ordered.length)add(list,'article','Нет записей по выбранным условиям.');
- for(const [day,slots] of ordered){
-  const block=add(list,'article','','mc-day');
-  const label=day===today||day===today.slice(0,5)?'Сегодня · '+day:day===tomorrow||day===tomorrow.slice(0,5)?'Завтра · '+day:day;
-  add(block,'h2',label);
-  for(const group of [...slots.values()].sort((a,b)=>(a[0].time||'99:99').localeCompare(b[0].time||'99:99'))){
-   const e=group[0],row=add(block,'div','','mc-slot');
-   add(row,'b',e.time||'—','mc-time');
-   const body=add(row,'div','','mc-slot-body'),card=cards.get(e.id);
-   if(card){const link=add(body,'button',card.title||e.id,'mc-card-link');link.type='button';link.onclick=()=>openCard(e.id);add(body,'small',e.id);}
-   else add(body,'b',e.id);
-   const tags=add(body,'div','','mc-tags');
-   for(const p of group){statusChip(tags,p.status,(p.i?'Telegram':'MAX')+' · '+statusLabel(p.status));if(calendarFilter==='attention')add(body,'small',(p.i?'Telegram: ':'MAX: ')+issueHint(p),'mc-issue-hint');}
+  list.replaceChildren();calendar.replaceChildren();filter.value=calendarFilter;platform.value=calendarPlatform;
+  if(calendarFilter==='today'){calendarDate=today;calendarMonth=today.slice(0,7);}
+  gridButton.setAttribute('aria-pressed',String(calendarMode==='grid'));listButton.setAttribute('aria-pressed',String(calendarMode==='list'));
+  const shown=dates.filter(e=>(calendarPlatform==='all'||String(e.i)===calendarPlatform)&&(calendarFilter==='all'||(calendarFilter==='today'&&e.dateKey===today)||(calendarFilter==='attention'&&needsAttention(e))));
+  const days=new Map();
+  for(const e of shown){const d=e.dateKey||'';if(!days.has(d))days.set(d,new Map());const group=days.get(d),key=e.id+'|'+e.time;if(!group.has(key))group.set(key,[]);group.get(key).push(e);}
+  count.textContent='Материалов: '+new Set(shown.map(e=>e.id)).size+' · Записей площадок: '+shown.length+' из '+entries.length;
+  calendar.hidden=calendarMode!=='grid';
+  if(calendarMode==='grid'){
+   const [y,m]=calendarMonth.split('-').map(Number);
+   const shift=n=>new Date(Date.UTC(y,m-1+n,1)).toISOString().slice(0,7);
+   const header=add(calendar,'div','','mc-cal-header');
+   function move(label,dir,aria){const b=add(header,'button',label,'mc-cal-arrow');b.type='button';b.setAttribute('aria-label',aria);const target=shift(dir);b.disabled=target<months[0]||target>months.at(-1)||calendarFilter==='today';b.onclick=()=>{calendarMonth=target;calendarDate=[...days.keys()].filter(k=>k.startsWith(target)).sort()[0]||target+'-01';render();};}
+   move('‹',-1,'Предыдущий месяц');add(header,'b',monthsRu[m-1]+' '+y);move('›',1,'Следующий месяц');
+   const g=add(calendar,'div','','mc-cal-grid');
+   for(const weekDay of ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])add(g,'span',weekDay,'mc-cal-weekday');
+   const offset=(new Date(Date.UTC(y,m-1,1)).getUTCDay()+6)%7,total=new Date(Date.UTC(y,m,0)).getUTCDate();
+   for(let j=0;j<offset;j++){const empty=add(g,'span','','mc-cal-blank');empty.setAttribute('aria-hidden','true');}
+   for(let n=1;n<=total;n++){
+    const key=calendarMonth+'-'+String(n).padStart(2,'0'),rows=[...(days.get(key)?.values()||[])].flat();
+    const unique=new Set(rows.map(e=>e.id)).size, hasIssue=rows.some(needsAttention);
+    const b=add(g,'button','','mc-cal-date'+(key===today?' mc-cal-today':'')+(hasIssue?' mc-cal-problem':''));
+    b.type='button';b.setAttribute('aria-pressed',String(key===calendarDate));
+    b.setAttribute('aria-label',dateLabel(key)+', '+(unique?unique+' материалов, '+rows.length+' записей'+(hasIssue?', требует внимания':''):'нет записей в снимке'));
+    add(b,'span',String(n),'mc-cal-number');add(b,'small',unique?String(unique):'—','mc-cal-materials');
+    const dots=add(b,'span','','mc-cal-dots');dots.setAttribute('aria-hidden','true');
+    for(const [k] of kinds)if(rows.some(e=>kind(e)===k))add(dots,'i','','mc-cal-dot '+k);
+    b.onclick=()=>{if(calendarFilter==='today'&&key!==today)calendarFilter='all';calendarDate=key;render();};
+   }
+   const legend=add(calendar,'div','','mc-cal-legend');
+   for(const [k,name] of kinds){const el=add(legend,'span','');add(el,'i','','mc-cal-dot '+k);add(el,'span',name);}
+   if(days.has('')){const b=add(calendar,'button','Записи без даты: '+[...days.get('').values()].flat().length+' · показать список','mc-cal-undated');b.type='button';b.onclick=()=>{calendarMode='list';render();};}
   }
- }
+  add(list,'small','Расписание по данным очередей · МСК. Пустая дата — нет записей в снимке.','mc-note');
+  const ordered=calendarMode==='grid'?[[calendarDate,days.get(calendarDate)||new Map()]]:[...days.entries()].sort(([a],[b])=>(a||'9999').localeCompare(b||'9999'));
+  if(!ordered.length)add(list,'article','Нет записей по выбранным условиям.');
+  for(const [day,slots] of ordered){
+   const block=add(list,'article','','mc-day');
+   const label=!day?'Без даты':day===today?'Сегодня · '+dateLabel(day):day===tomorrow?'Завтра · '+dateLabel(day):dateLabel(day);
+   add(block,'h2',label);
+   const records=[...slots.values()].flat();
+   if(!records.length){add(block,'p','Нет записей в снимке по выбранным условиям.');continue;}
+   add(block,'small',new Set(records.map(e=>e.id)).size+' материалов · '+records.length+' записей площадок','mc-cal-daycount');
+   for(const group of [...slots.values()].sort((a,b)=>(a[0].time||'99:99').localeCompare(b[0].time||'99:99'))){
+    const e=group[0],row=add(block,'div','','mc-slot');
+    add(row,'b',e.time||'—','mc-time');
+    const body=add(row,'div','','mc-slot-body'),card=cards.get(e.id);
+    if(card){const link=add(body,'button',card.title||e.id,'mc-card-link');link.type='button';link.onclick=()=>openCard(e.id);add(body,'small',e.id);}
+    else add(body,'b',e.id);
+    const tags=add(body,'div','','mc-tags');
+    for(const p of group){statusChip(tags,p.status,(p.i?'Telegram':'MAX')+' · '+statusLabel(p.status));if(needsAttention(p))add(body,'small',(p.i?'Telegram: ':'MAX: ')+issueHint(p),'mc-issue-hint');}
+   }
+  }
  }
  render();return render;
 }
@@ -272,7 +325,7 @@ function draw(x){clearCover();
   const detail=Array.from(view.querySelectorAll('.content-card')).find(el=>!el.hidden&&el.querySelector('summary')?.textContent?.split(' · ')[0]===id);
   if(detail){detail.open=true;detail.scrollIntoView({block:'start'});}
  };
- drawHome(panels[0],x,entries,cards,filter=>{calendarFilter=filter;calendarPlatform='all';renderCalendar();select(1);syncChrome();window.scrollTo(0,0)},openCard);
+ drawHome(panels[0],x,entries,cards,filter=>{calendarFilter=filter;calendarPlatform='all';calendarMode=filter==='attention'?'list':'grid';calendarDate=calendarDateKey(x.stamp.slice(0,10),x.stamp);calendarMonth=calendarDate.slice(0,7);renderCalendar();select(1);syncChrome();window.scrollTo(0,0)},openCard);
  const renderCalendar=drawCalendar(panels[1],x,entries,cards,openCard);
  const system=add(panels[5],'article','');add(system,'h2','Состояние источников');add(system,'p','Снимок от '+x.stamp);add(system,'p','Режим: только просмотр. Отправка отключена в этом интерфейсе.');add(system,'small','Резерв не подтверждён: обложки и выключатели не проверены. Состояние планировщика отдельно не подтверждено.');
  drawDetails(panels,x.details,x.metrics,filters,x.stamp,openCard);
