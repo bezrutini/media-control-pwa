@@ -373,6 +373,48 @@ function drawPostViews(parent,d,openCard){
  sort.onchange=()=>{viewsOrder=sort.value;viewsLimit=10;render();};more.onclick=()=>{viewsLimit+=10;render();};render();
  add(box,'small','Последний достоверный замер каждого поста. Посты разного возраста: сравнение не показывает скорость набора просмотров. Нет замера ≠ 0.','mc-note');
 }
+function drawSystem(panel,x,entries,goCalendar){
+ const state=add(panel,'article','','mc-sys-hero');add(state,'h2','Подключение');
+ const badge=add(state,'b','Получение данных…','mc-sys-state neutral');badge.id='mc-system-state';
+ add(state,'small','Последний подтверждённый снимок: '+x.stamp+' МСК');
+ const row=add(state,'div','','mc-sys-hero-row');
+ const net=add(row,'span','','mc-sys-network');net.id='mc-system-network';
+ add(row,'span','Только чтение','mc-sys-network');
+ const queue=add(panel,'article','','mc-sys-queue');add(queue,'h2','Очереди публикаций');
+ const errors=entries.filter(e=>['Ошибка','Просрочено'].includes(e.status)),unknown=entries.filter(e=>e.status==='UNKNOWN');
+ const grid=add(queue,'div','','mc-sys-grid');
+ for(const [label,value,cls] of [['Ошибки и просрочки',errors.length,'critical'],['Нет подтверждения',unknown.length,'neutral']]){
+  const cell=add(grid,'div','','mc-sys-tile');add(cell,'strong',String(value),value?'mc-sys-num '+cls:'mc-sys-num');add(cell,'small',label);
+ }
+ for(const [i,name] of ['MAX','Telegram'].entries()){
+  const records=entries.filter(e=>e.i===i),bad=records.filter(e=>['Ошибка','Просрочено'].includes(e.status)).length,un=records.filter(e=>e.status==='UNKNOWN').length;
+  const r=add(queue,'div','','mc-sys-row');add(r,'b',name);add(r,'span',records.length?bad+' ошибок/просрочек · '+un+' без подтверждения':'Нет записей в снимке');
+ }
+ if(errors.length+unknown.length===0)add(queue,'small','В отображаемом расписании проблемных записей нет.','mc-note');
+ else{const b=add(queue,'button','Открыть проблемные записи','mc-secondary mc-sys-action');b.type='button';b.onclick=()=>goCalendar('attention');}
+ add(queue,'small','Состояние только по записям текущего снимка, не проверка фактического выхода в каналах.','mc-note');
+ const sources=add(panel,'article','','mc-sys-sources');add(sources,'h2','Источники данных');
+ for(const [i,name] of ['MAX','Telegram'].entries()){
+  const metric=x.metrics[i],r=add(sources,'div','','mc-sys-source');
+  const label=add(r,'div','');add(label,'b','Аудитория · '+name);add(label,'small',metric?.at?metric.at+' МСК':'Нет замера');
+  const value=Number.isFinite(metric?.value);
+  add(r,'span',!value?'Нет данных':metric.stale?'Устарел':'Есть замер','tag '+(!value?'neutral':metric.stale?'warn':''));
+ }
+ for(const name of ['Планировщик и резерв публикаций','Выключатели площадок и обложки']){
+  const r=add(sources,'div','','mc-sys-source');add(r,'b',name);add(r,'span','Не проверено','tag neutral');
+ }
+ add(sources,'small','Отправка и управление из приложения отключены.','mc-note');
+}
+function syncSystemStatus(){
+ const badge=$('mc-system-state'),net=$('mc-system-network');if(!badge||!net)return;
+ net.textContent=navigator.onLine?'Сеть доступна':'Нет сети';
+ let label='Подключение не подтверждено',cls='neutral';
+ if(!session){label='Подключение отключено';}
+ else if(linkState==='offline'){label='Обновление не удалось';cls='warn';}
+ else if(linkState==='connected'&&snapshotEnd>Date.now()){label=busy?'Обновление данных…':'Снимок получен';cls='ok';}
+ else if(busy||linkState==='connecting'){label='Получение данных…';}
+ badge.textContent=label;badge.className='mc-sys-state '+cls;
+}
 function draw(x){clearCover();
  const detailKey=e=>e.dataset.contentId?'content:'+e.dataset.contentId:e.querySelector('summary')?.textContent;
  const opened=new Set(Array.from(view.querySelectorAll('details[open]')).map(detailKey));const y=window.scrollY;
@@ -396,7 +438,7 @@ function draw(x){clearCover();
  };
  drawHome(panels[0],x,entries,cards,filter=>{calendarFilter=filter;calendarPlatform='all';calendarMode=filter==='attention'?'list':'grid';calendarDate=calendarDateKey(x.stamp.slice(0,10),x.stamp);calendarMonth=calendarDate.slice(0,7);renderCalendar();select(1);syncChrome();window.scrollTo(0,0)},openCard);
  const renderCalendar=drawCalendar(panels[1],x,entries,cards,openCard);
- const system=add(panels[5],'article','');add(system,'h2','Состояние источников');add(system,'p','Снимок от '+x.stamp);add(system,'p','Режим: только просмотр. Отправка отключена в этом интерфейсе.');add(system,'small','Резерв не подтверждён: обложки и выключатели не проверены. Состояние планировщика отдельно не подтверждено.');
+ drawSystem(panels[5],x,entries,()=>{calendarFilter='attention';calendarPlatform='all';calendarMode='list';renderCalendar();select(1);syncChrome();window.scrollTo(0,0)});
  drawDetails(panels,x.details,x.metrics,filters,x.stamp,openCard);
  f.querySelectorAll('details').forEach(e=>{e.open=opened.has(detailKey(e))});view.replaceChildren(f);
  if(['content-search','content-group','content-platform','content-status'].includes(focusId)){
@@ -575,6 +617,7 @@ function syncChrome(){
  $('logout').hidden=!session;
  $('endpoint').disabled=!!session||loadingKey;$('key').disabled=!!session||loadingKey;$('generate').disabled=!!session||loadingKey;
  $('load').disabled=busy||loadingKey;
+ syncSystemStatus();
 }
 const standaloneQuery=window.matchMedia('(display-mode: standalone)');
 function updateRunMode(){
