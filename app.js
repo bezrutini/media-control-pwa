@@ -306,7 +306,8 @@ function drawPostViews(parent,d,openCard){
  add(box,'small','Последний достоверный замер каждого поста. Посты разного возраста: сравнение не показывает скорость набора просмотров. Нет замера ≠ 0.','mc-note');
 }
 function draw(x){clearCover();
- const opened=new Set(Array.from(view.querySelectorAll('details[open]')).map(e=>e.querySelector('summary')?.textContent));const y=window.scrollY;
+ const detailKey=e=>e.dataset.contentId?'content:'+e.dataset.contentId:e.querySelector('summary')?.textContent;
+ const opened=new Set(Array.from(view.querySelectorAll('details[open]')).map(detailKey));const y=window.scrollY;
  const filters=Object.fromEntries(['content-search','content-group','content-platform','content-status'].map(id=>[id,view.querySelector('#'+id)?.value||'']));
  const focusId=document.activeElement?.id,oldFocus=view.querySelector('#content-search');
  const selection=focusId==='content-search'&&oldFocus?[oldFocus.selectionStart,oldFocus.selectionEnd]:null;
@@ -322,63 +323,111 @@ function draw(x){clearCover();
   for(const name of ['content-group','content-platform','content-status']){const el=view.querySelector('#'+name);if(el)el.value='';}
   const platformField=view.querySelector('#content-platform');if(platformField&&Number.isInteger(platformIndex))platformField.value=String(platformIndex);
   field.value=id;field.dispatchEvent(new Event('input'));
-  const detail=Array.from(view.querySelectorAll('.content-card')).find(el=>!el.hidden&&el.querySelector('summary')?.textContent?.split(' · ')[0]===id);
+  const detail=Array.from(view.querySelectorAll('.content-card')).find(el=>!el.hidden&&el.dataset.contentId===id);
   if(detail){detail.open=true;detail.scrollIntoView({block:'start'});}
  };
  drawHome(panels[0],x,entries,cards,filter=>{calendarFilter=filter;calendarPlatform='all';calendarMode=filter==='attention'?'list':'grid';calendarDate=calendarDateKey(x.stamp.slice(0,10),x.stamp);calendarMonth=calendarDate.slice(0,7);renderCalendar();select(1);syncChrome();window.scrollTo(0,0)},openCard);
  const renderCalendar=drawCalendar(panels[1],x,entries,cards,openCard);
  const system=add(panels[5],'article','');add(system,'h2','Состояние источников');add(system,'p','Снимок от '+x.stamp);add(system,'p','Режим: только просмотр. Отправка отключена в этом интерфейсе.');add(system,'small','Резерв не подтверждён: обложки и выключатели не проверены. Состояние планировщика отдельно не подтверждено.');
  drawDetails(panels,x.details,x.metrics,filters,x.stamp,openCard);
- f.querySelectorAll('details').forEach(e=>{e.open=opened.has(e.querySelector('summary')?.textContent)});view.replaceChildren(f);
+ f.querySelectorAll('details').forEach(e=>{e.open=opened.has(detailKey(e))});view.replaceChildren(f);
  if(['content-search','content-group','content-platform','content-status'].includes(focusId)){
   const target=view.querySelector('#'+focusId);if(target){target.focus({preventScroll:true});if(selection&&selection.every(v=>Number.isInteger(v)))target.setSelectionRange(...selection);}
  }
  window.scrollTo(0,y);msg.textContent='Снимок от '+x.stamp;
 }
+const contentLimits={plan:Infinity,archive:10,other:10};
+function contentDate(p,stamp,archive=false){
+ const raw=archive?(p.sent||p.manualAt||p.plan):p.plan;
+ const day=calendarDateKey(typeof raw==='string'?raw.slice(0,10):'',stamp);
+ return day?day+' '+(raw.length>=16?raw.slice(11,16):'00:00'):'';
+}
+function contentShortStatus(p){
+ if(typeof p.manualAt==='string')return ['Вручную',''];
+ if(p.queuePublished===true)return ['Без подтверждения','neutral'];
+ if(p.status==='UNKNOWN')return ['Нет данных','neutral'];
+ return [p.status,p.status==='Готово'?'planned':p.status==='Опубликовано'?'':needsAttention(p)?'critical':'warn'];
+}
 function drawDetails(panels,d,metrics,filters,stamp,openCard){
- const block=add(panels[2],'article','');add(block,'h2','Карточки публикаций и архив');
+ const block=add(panels[2],'article','','mc-content');
  if(!d){for(const i of [2,3,4])add(panels[i],'p','Расширенные данные недоступны');return}
- const control=add(block,'div','','content-filters');
+ const control=add(block,'div','','content-filters mc-content-filters');
  function field(id,label,opts){
-  const wrap=add(control,'div',''),lab=add(wrap,'label',label);lab.htmlFor=id;
+  const wrap=add(control,'div','','mc-content-field'),lab=add(wrap,'label',label);lab.htmlFor=id;
   const e=add(wrap,opts?'select':'input','');e.id=id;
   if(opts){for(const [v,t] of opts){const o=add(e,'option',t);o.value=v;}}
-  else{e.type='search';e.placeholder='ID или название';e.autocomplete='off';}
+  else{wrap.classList.add('mc-content-search');e.type='search';e.placeholder='ID или название';e.autocomplete='off';}
   if(filters[id]!==undefined&&(!opts||opts.some(o=>o[0]===filters[id])))e.value=filters[id];
   return e;
  }
  const search=field('content-search','Поиск'),group=field('content-group','Раздел',[['','Все'],['plan','Запланированные'],['archive','Архив'],['other','Остальные']]);
  const platform=field('content-platform','Площадка',[['','Все'],['0','MAX'],['1','Telegram']]);
  const status=field('content-status','Статус',[['','Все'],['Готово','Готово'],['Опубликовано','Опубликовано — подтверждение API'],['manual','Опубликовано вручную'],['claim','По очереди — не подтверждено'],['Просрочено','Просрочено'],['Ошибка','Ошибка'],['Отменено','Отменено'],['Черновик','Черновик'],['UNKNOWN','Нет подтверждённых данных']]);
- const count=add(block,'small','');count.setAttribute('role','status');
+ const reset=add(control,'button','Сбросить фильтры','mc-content-reset');reset.type='button';
+ const count=add(block,'small','','mc-content-count');count.setAttribute('role','status');
  const sections={};
  for(const [key,title] of [['plan','Запланированные'],['archive','Архив'],['other','Остальные']]){
-  const el=add(block,'section','');add(el,'h3',title,'content-group');sections[key]=el;
+  const el=add(block,'section','','mc-content-section');
+  const heading=add(el,'h3',title,'content-group'),list=add(el,'div','','mc-content-list');
+  const more=add(el,'button','','mc-content-more');more.type='button';more.onclick=()=>{contentLimits[key]+=10;filter();};
+  sections[key]={el,heading,list,more,title};
  }
  const rows=d.cards.map(c=>{
-  const item=document.createElement('details');item.className='content-card';
-  add(item,'summary',c.id+(c.title?' · '+c.title:''));const body=displayText(c);if(body)add(item,'p',body);
-  c.platform.forEach((p,i)=>{add(item,'p',(i?'Telegram':'MAX')+' · '+(p.plan||'План неизвестен')+' · '+platformLabel(p)+(p.sent?' · Отправлено '+p.sent+(p.sent.length===10?' (время неизвестно)':''):''));});
-  if(!c.text)add(item,'small','Согласованный текст не подтверждён');const box=add(item,'div','','cover-box'),button=add(box,'button','Показать обложку'),note=add(box,'small','');
+  const item=document.createElement('details');item.className='content-card mc-content-card';item.dataset.contentId=c.id;
+  const summary=add(item,'summary','','mc-content-summary');
+  const head=add(summary,'span','','mc-content-head');
+  add(head,'span',c.title||c.id,'mc-content-title');
+  add(head,'span',c.id,'mc-content-id');
+  const badges=add(head,'span','','mc-content-badges');
+  c.platform.forEach((p,i)=>{
+   const [label,cls]=contentShortStatus(p);
+   const tag=add(badges,'span',(i?'Telegram':'MAX')+' · '+label,'tag '+cls);
+   tag.title=platformLabel(p);
+  });
+  const dateLine=add(head,'span','','mc-content-date');
+  const expanded=add(item,'div','','mc-content-expanded');
+  const platforms=add(expanded,'div','','mc-content-platforms');
+  c.platform.forEach((p,i)=>{
+   const card=add(platforms,'div','','mc-content-platform');
+   add(card,'b',i?'Telegram':'MAX');
+   add(card,'small',platformLabel(p));
+   add(card,'small','План: '+(p.plan||'неизвестен'));
+   if(p.sent)add(card,'small','Отправлено: '+p.sent+(p.sent.length===10?' (время неизвестно)':''));
+  });
+  const box=add(expanded,'div','','cover-box'),button=add(box,'button','Показать обложку','mc-content-cover'),note=add(box,'small','');
   button.type='button';button.onclick=()=>requestCover(item,box,button,note,c.id,stamp);
+  const body=displayText(c);if(body){add(expanded,'h3','Текст публикации','mc-content-text-title');add(expanded,'p',body,'mc-content-text');}
+  if(!c.text)add(expanded,'small','Согласованный текст не подтверждён');
   item.addEventListener('toggle',()=>{if(!item.open&&coverActive?.item===item)clearCover();});
-  return {c,item};
+  return {c,item,dateLine};
  });
  function filter(){
   const query=search.value.trim().toLocaleLowerCase('ru');let total=0;
-  const totals={plan:0,archive:0,other:0};
-  for(const {c,item} of rows){
+  const grouped={plan:[],archive:[],other:[]};
+  for(const row of rows){
+   const {c,item,dateLine}=row;
    const matching=c.platform.filter((p,i)=>(platform.value===''||String(i)===platform.value)&&
     (group.value===''||contentGroup(p)===group.value)&&
     (status.value===''||(status.value==='manual'?typeof p.manualAt==='string':status.value==='claim'?p.queuePublished===true&&!p.manualAt:status.value===p.status&&(status.value!=='UNKNOWN'||p.queuePublished!==true))));
    const show=matching.length>0&&(!query||(c.id+' '+(c.title||'')).toLocaleLowerCase('ru').includes(query));
    const key=['plan','archive','other'].find(k=>matching.some(p=>contentGroup(p)===k))||'other';
-   if(item.parentNode!==sections[key])sections[key].append(item);
-   item.hidden=!show;if(!show&&coverActive?.item===item)clearCover();if(show){total++;totals[key]++;}
+   const dates=matching.filter(p=>contentGroup(p)===key).map(p=>contentDate(p,stamp,key==='archive')).filter(Boolean).sort();
+   const date=key==='archive'?dates.at(-1):dates[0];
+   dateLine.textContent=date?(key==='archive'?'Дата: ':'План: ')+date.slice(0,10).split('-').reverse().join('.')+(date.slice(11)==='00:00'?'':' · '+date.slice(11)+' МСК'):'';
+   dateLine.hidden=!date;
+   item.hidden=!show;if(!show&&coverActive?.item===item)clearCover();if(show){total++;grouped[key].push({...row,date:date||''});}
   }
-  for(const k of Object.keys(sections))sections[k].hidden=totals[k]===0;
+  for(const [k,s] of Object.entries(sections)){
+   const list=grouped[k];list.sort((a,b)=>a.date&&b.date?(k==='archive'?b.date.localeCompare(a.date):a.date.localeCompare(b.date))||a.c.id.localeCompare(b.c.id):a.date?-1:b.date?1:k==='archive'?b.c.id.localeCompare(a.c.id):a.c.id.localeCompare(b.c.id));
+   const limit=query?Infinity:contentLimits[k];
+   list.forEach((row,i)=>{const {item}=row;s.list.append(item);item.hidden=i>=limit;if(item.hidden&&coverActive?.item===item)clearCover();});
+   s.el.hidden=!list.length;s.heading.textContent=s.title+' · '+list.length;
+   s.more.hidden=list.length<=limit;s.more.textContent='Показать ещё '+Math.min(10,Math.max(0,list.length-limit));
+  }
   count.textContent=total?'Найдено: '+total+' из '+rows.length:'Нет публикаций по выбранным условиям';
+  reset.disabled=!search.value&&!group.value&&!platform.value&&!status.value;
  }
+ reset.onclick=()=>{search.value='';group.value='';platform.value='';status.value='';filter();};
  search.addEventListener('input',filter);[group,platform,status].forEach(e=>e.addEventListener('change',filter));filter();
  const stats=add(panels[3],'article','');add(stats,'h2','История аудитории');
  for(const name of ['MAX','Telegram']){
