@@ -332,6 +332,67 @@ function drawAudience(parent,history,metrics,stamp){
 // Read-only views display: the source already admits one confirmed chronological
 // MAX measurement per publication. No new source or measurement is introduced.
 let viewsOrder='recent',viewsLimit=10;
+
+function viewsMedian(values){
+ const sorted=[...values].sort((a,b)=>a-b),mid=Math.floor(sorted.length/2);
+ return sorted.length?(sorted.length%2?sorted[mid]:(sorted[mid-1]+sorted[mid])/2):null;
+}
+let viewsAge=24,viewsDays=7;
+function drawViewsHistory(parent,analytics,details,openCard){
+ const box=add(parent,'article','','mc-post-views mc-views-history');add(box,'h2','Динамика просмотров · MAX');
+ const fmt=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:1});
+ const cards=new Map(details.cards.map(c=>[c.id,c]));
+ const daily=Array.isArray(analytics?.daily)?analytics.daily.filter(a=>Array.isArray(a)&&a.length===3&&typeof a[0]==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(a[0])&&Number.isSafeInteger(a[1])&&a[1]>=0&&Number.isSafeInteger(a[2])&&a[2]>0):[];
+ daily.sort((a,b)=>a[0].localeCompare(b[0]));
+ if(!daily.length){add(box,'p','История просмотров пока недоступна. Последние замеры показаны выше.');}
+ else{
+  const filters=add(box,'div','','mc-view-periods'),chart=add(box,'div','','mc-history-chart');
+  const controls=[7,30].map(n=>{const b=add(filters,'button',n+' дней','mc-secondary');b.type='button';b.onclick=()=>{viewsDays=n;renderDays();};return [n,b]});
+  function renderDays(){
+   for(const [n,b] of controls)b.setAttribute('aria-pressed',String(n===viewsDays));
+   chart.replaceChildren();const end=Date.parse(daily.at(-1)[0]),rows=daily.filter(a=>Date.parse(a[0])>=end-(viewsDays-1)*86400000);
+   const max=Math.max(1,...rows.map(a=>a[1]));
+   rows.forEach(([date,v,count])=>{
+    const row=add(chart,'div','','mc-history-view-row'),line=add(row,'div','','mc-history-view-label');
+    add(line,'b',date.slice(8,10)+'.'+date.slice(5,7));add(line,'small','Постов: '+count);add(line,'strong',fmt(v));
+    const bar=add(row,'meter','','mc-view-bar');bar.min=0;bar.max=max;bar.value=v;bar.setAttribute('aria-label',date+': '+fmt(v)+' просмотров, '+count+' постов');
+   });
+  }
+  renderDays();add(box,'small','Сумма накопленных счётчиков по постам, замеренным в этот день. Это не число просмотров за день; состав постов может меняться. Дни без замеров пропущены.','mc-note');
+ }
+ const agebox=add(parent,'article','','mc-post-views mc-views-history');add(agebox,'h2','Сравнение постов по возрасту');
+ const options=add(agebox,'div','','mc-view-periods'),body=add(agebox,'div','');
+ const controls=[24,72,168].map(h=>{const b=add(options,'button',h===168?'7 дней':h+' ч','mc-secondary');b.type='button';b.onclick=()=>{viewsAge=h;renderAge();};return [h,b]});
+ function renderAge(){
+  for(const [h,b] of controls)b.setAttribute('aria-pressed',String(h===viewsAge));
+  body.replaceChildren();const samples=[];
+  for(const a of Array.isArray(analytics?.ages)?analytics.ages:[]){
+   if(!Array.isArray(a)||!cards.has(a[0])||!Array.isArray(a[1]))continue;
+   const card=cards.get(a[0]),sent=card.platform?.[0]?.sent;
+   const time=s=>typeof s==='string'&&s.length===19?Date.parse(s.slice(6,10)+'-'+s.slice(3,5)+'-'+s.slice(0,2)+'T'+s.slice(11)+'+03:00'):NaN;
+   const p=a[1].find(p=>Array.isArray(p)&&p[0]===viewsAge&&Number.isSafeInteger(p[2])&&p[2]>=0);
+   if(!p)continue;const age=(time(p[1])-time(sent))/3600000;
+   if(age>=viewsAge&&age<viewsAge+24)samples.push({card,age,value:p[2]});
+  }
+  const eligible=Number.isSafeInteger(analytics?.eligible)&&analytics.eligible>=0?analytics.eligible:null;
+  if(!samples.length){add(body,'p','Нет подтверждённых замеров в этом интервале.');}
+  else{
+   const total=samples.reduce((s,r)=>s+r.value,0),k=add(body,'div','','mc-kpis mc-view-age-kpis');
+   for(const [label,v] of [['Постов',samples.length],['Среднее',total/samples.length],['Медиана',viewsMedian(samples.map(r=>r.value))]]){const c=add(k,'div','');add(c,'strong',fmt(v),'mc-kpi');add(c,'small',label);}
+   add(body,'h3','Лучшие посты');const max=Math.max(1,...samples.map(r=>r.value));
+   for(const s of samples.sort((a,b)=>b.value-a.value||a.card.id.localeCompare(b.card.id)).slice(0,5)){
+    const row=add(body,'div','','mc-view-row'),top=add(row,'div','','mc-view-top'),left=add(top,'div','','mc-view-title');
+    const link=add(left,'button',s.card.title||s.card.id,'mc-card-link mc-view-link');link.type='button';link.onclick=()=>openCard(s.card.id,0);
+    const mins=Math.round(s.age*60);add(left,'small',s.card.id+' · '+Math.floor(mins/60)+' ч '+mins%60+' мин');
+    const right=add(top,'div','','mc-view-number');add(right,'strong',fmt(s.value));add(right,'small','просм.');
+    const bar=add(row,'meter','','mc-view-bar');bar.min=0;bar.max=max;bar.value=s.value;bar.setAttribute('aria-label',fmt(s.value)+' просмотров');
+   }
+  }
+  if(eligible!==null)add(body,'small','Постов с точным временем выхода: '+eligible,'mc-note');
+ }
+ renderAge();add(agebox,'small','Первый достоверный замер в течение 24 часов после выбранного срока. Указан фактический возраст; поздний замер не считается точным. Нет данных ≠ 0.','mc-note');
+}
+
 function viewDateKey(s){return typeof s==='string'&&/^\d{2}\.\d{2}\.\d{4}/.test(s)?s.slice(6,10)+s.slice(3,5)+s.slice(0,2)+s.slice(11):'';}
 function drawPostViews(parent,d,openCard){
  const box=add(parent,'article','','mc-post-views');add(box,'h2','Просмотры публикаций · MAX');
@@ -342,7 +403,7 @@ function drawPostViews(parent,d,openCard){
  const total=rows.reduce((s,r)=>s+r.value,0),max=Math.max(...rows.map(r=>r.value)),avg=total/rows.length;
  const totalBox=add(box,'div','','mc-view-total');add(totalBox,'small','Всего просмотров');add(totalBox,'strong',fmt(total));add(totalBox,'small','По всем постам с замерами · не уникальные зрители');
  const kpis=add(box,'div','','mc-kpis mc-view-kpis');
- for(const [label,val] of [['Постов с замером',rows.length],['В среднем на пост',avg],['Максимум',max]]){
+ for(const [label,val] of [['Постов с замером',rows.length],['В среднем на пост',avg],['Медиана',viewsMedian(rows.map(r=>r.value))],['Максимум',max]]){
   const cell=add(kpis,'div','');add(cell,'strong',fmt(val),'mc-kpi');add(cell,'small',label);
  }
  const stamps=new Set(rows.map(r=>r.at)),common=stamps.size===1;
@@ -350,16 +411,16 @@ function drawPostViews(parent,d,openCard){
  else add(box,'small','Замеры сделаны в разное время; дата указана у каждого поста.','mc-note');
  const control=add(box,'div','','mc-views-control'),label=add(control,'label','Сортировка');label.htmlFor='views-sort';
  const sort=add(control,'select','');sort.id='views-sort';
- for(const [key,title] of [['recent','Последние публикации'],['top','Больше просмотров'],['low','Меньше просмотров']]){const opt=add(sort,'option',title);opt.value=key;}
+ for(const [key,title] of [['recent','Последние публикации'],['top','Больше просмотров'],['top5','Топ-5'],['low','Меньше просмотров']]){const opt=add(sort,'option',title);opt.value=key;}
  sort.value=viewsOrder;
  const list=add(box,'div','','mc-view-list');
  const more=add(box,'button','','mc-secondary mc-views-more');more.type='button';
  const count=add(box,'small','','mc-note');count.setAttribute('role','status');
  function render(){
   const order=(x,y)=>viewDateKey(y.card?.platform?.[0]?.sent).localeCompare(viewDateKey(x.card?.platform?.[0]?.sent))||y.id.localeCompare(x.id,'ru',{numeric:true});
-  const sorted=[...rows].sort((x,y)=>(viewsOrder==='top'?y.value-x.value:viewsOrder==='low'?x.value-y.value:0)||order(x,y));
+  const sorted=[...rows].sort((x,y)=>(['top','top5'].includes(viewsOrder)?y.value-x.value:viewsOrder==='low'?x.value-y.value:0)||order(x,y));
   list.replaceChildren();
-  for(const r of sorted.slice(0,viewsLimit)){
+  for(const r of sorted.slice(0,viewsOrder==='top5'?5:viewsLimit)){
    const row=add(list,'div','','mc-view-row'),top=add(row,'div','','mc-view-top'),left=add(top,'div','','mc-view-title');
    const title=r.card?.title||r.id;
    if(r.card){const link=add(left,'button',title,'mc-card-link mc-view-link');link.type='button';link.onclick=()=>openCard(r.id,0);}
@@ -369,8 +430,8 @@ function drawPostViews(parent,d,openCard){
    const bar=add(row,'meter','','mc-view-bar');bar.min=0;bar.max=Math.max(1,max);bar.value=r.value;bar.setAttribute('aria-label',title+': '+fmt(r.value)+' просмотров');
    if(!common)add(row,'small','Замер: '+r.at+' МСК','mc-view-date');
   }
-  more.hidden=viewsLimit>=rows.length;more.textContent='Показать ещё '+Math.min(10,Math.max(0,rows.length-viewsLimit));
-  count.textContent='Показано '+Math.min(viewsLimit,rows.length)+' из '+rows.length;
+  more.hidden=viewsOrder==='top5'||viewsLimit>=rows.length;more.textContent='Показать ещё '+Math.min(10,Math.max(0,rows.length-viewsLimit));
+  count.textContent='Показано '+Math.min(viewsOrder==='top5'?5:viewsLimit,rows.length)+' из '+rows.length;
  }
  sort.onchange=()=>{viewsOrder=sort.value;viewsLimit=10;render();};more.onclick=()=>{viewsLimit+=10;render();};render();
  add(box,'small','Последний достоверный замер каждого поста. Посты разного возраста: сравнение не показывает скорость набора просмотров. Нет замера ≠ 0.','mc-note');
@@ -441,7 +502,7 @@ function draw(x){clearCover();
  drawHome(panels[0],x,entries,cards,filter=>{calendarFilter=filter;calendarPlatform='all';calendarMode=filter==='attention'?'list':'grid';calendarDate=calendarDateKey(x.stamp.slice(0,10),x.stamp);calendarMonth=calendarDate.slice(0,7);renderCalendar();select(1);syncChrome();window.scrollTo(0,0)},openCard);
  const renderCalendar=drawCalendar(panels[1],x,entries,cards,openCard);
  drawSystem(panels[5],x,entries,()=>{calendarFilter='attention';calendarPlatform='all';calendarMode='list';renderCalendar();select(1);syncChrome();window.scrollTo(0,0)});
- drawDetails(panels,x.details,x.metrics,filters,x.stamp,openCard);
+ drawDetails(panels,x.details,x.metrics,filters,x.stamp,openCard,x.viewAnalytics);
  f.querySelectorAll('details').forEach(e=>{e.open=opened.has(detailKey(e))});view.replaceChildren(f);
  if(['content-search','content-group','content-platform','content-status'].includes(focusId)){
   const target=view.querySelector('#'+focusId);if(target){target.focus({preventScroll:true});if(selection&&selection.every(v=>Number.isInteger(v)))target.setSelectionRange(...selection);}
@@ -460,7 +521,7 @@ function contentShortStatus(p){
  if(p.status==='UNKNOWN')return ['Нет данных','neutral'];
  return [p.status,p.status==='Готово'?'planned':p.status==='Опубликовано'?'':needsAttention(p)?'critical':'warn'];
 }
-function drawDetails(panels,d,metrics,filters,stamp,openCard){
+function drawDetails(panels,d,metrics,filters,stamp,openCard,viewAnalytics){
  const block=add(panels[2],'article','','mc-content');
  if(!d){for(const i of [2,3,4])add(panels[i],'p','Расширенные данные недоступны');return}
  const control=add(block,'div','','content-filters mc-content-filters');
@@ -543,6 +604,7 @@ function drawDetails(panels,d,metrics,filters,stamp,openCard){
  search.addEventListener('input',filter);[group,platform,status].forEach(e=>e.addEventListener('change',filter));filter();
  drawAudience(panels[3],d.history,metrics,stamp);
  drawPostViews(panels[3],d,openCard);
+ try{drawViewsHistory(panels[3],viewAnalytics,d,openCard);}catch{add(panels[3],'p','История просмотров временно недоступна.');}
  const fin=add(panels[4],'article','');add(fin,'h2','Финансы');
  const rub=n=>!Number.isFinite(n)?'Нет данных':(n/100).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽';
  if(!Array.isArray(d.operations))add(fin,'p','Операции: нет данных');
