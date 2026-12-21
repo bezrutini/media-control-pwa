@@ -245,3 +245,5 @@ input::placeholder{color:var(--muted)}
 
 /* MAX views analytics: compact read-only metrics */
 .mc-view-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.mc-view-periods{display:flex;gap:8px;margin:12px 0}.mc-view-periods button{flex:1;min-width:0;padding:8px 4px;min-height:40px}.mc-view-periods button[aria-pressed="true"]{background:var(--teal);color:white;border-color:var(--teal)}.mc-history-view-row{padding:9px 0;border-bottom:1px solid var(--line)}.mc-history-view-label{display:grid;grid-template-columns:1fr 1.5fr auto;align-items:center;gap:6px;font-variant-numeric:tabular-nums}.mc-history-view-label small{text-align:center}.mc-history-view-label strong{font-size:18px}.mc-view-age-kpis{margin:10px 0}.mc-views-history h3{margin:12px 0 4px;font-size:15px}
+
+#mc06TestCalendar article{margin:8px 0;padding:12px}#mc06TestCalendar details{margin:8px 0}#mc06TestCalendar .mc-slot-body{min-width:0}#mc06TestCalendar button{max-width:100%;white-space:normal}#mc06TestCalendar input[type=date]{max-width:100%}#mc06TestCalendar details button{margin:4px 4px 4px 0}
