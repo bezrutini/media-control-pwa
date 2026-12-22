@@ -193,7 +193,7 @@ function drawCalendar(panel,x,entries,cards,openCard,live){
  const gridButton=modeButton('Календарь','grid'),listButton=modeButton('Список','list');
  const calendar=add(controls,'div','','mc-cal-calendar');
  const count=add(controls,'small','','mc-cal-count');
- if(mc06LiveSession)add(controls,'small',mc06LiveBlocked?'Управление заблокировано: необходима сверка.':'Управление подключено · доступные записи из рабочих очередей','mc-note');
+ if(mc06LiveSession)add(controls,'small',mc06LiveSession.listOnly?'Рабочие очереди · только просмотр':mc06LiveBlocked?'Управление заблокировано: необходима сверка.':'Управление подключено · доступные записи из рабочих очередей','mc-note');
  else if(session)actionLink(controls,'Настроить управление',()=>{
   goSystem();
   const panel=$('mc06LiveSettings').querySelector('details');
@@ -499,7 +499,7 @@ function draw(x){clearCover();
  function select(i){if(i!==2)clearCover();selected=i;panels.forEach((p,j)=>{p.hidden=j!==i;buttons[j].setAttribute('aria-current',j===i?'page':'false');});}
  buttons.forEach((b,i)=>b.onclick=()=>{select(i);syncChrome();window.scrollTo(0,0);});select(selected);
  const live=new Map();
- if(mc06LiveSession&&!mc06LiveBlocked&&Date.now()<mc06LiveSession.validUntil){
+ if(mc06LiveSession&&(!mc06LiveBlocked||mc06LiveSession.listOnly)&&Date.now()<mc06LiveSession.validUntil){
   for(const row of mc06LiveEntries)live.set(row.id+'|'+(row.platform==='MAX'?0:1),row);
   for(const item of x.items) item.platforms.forEach((v,i)=>{if(v.status==='Опубликовано')live.delete(item.id+'|'+i)});
   for(const card of x.details?.cards||[])card.platform.forEach((v,i)=>{if(v.sent||v.manualAt||v.queuePublished||v.status==='Опубликовано')live.delete(card.id+'|'+i)});
@@ -894,7 +894,7 @@ function mc06MountQueueControls(parent, entry, transport, onCommitted){
 
 // Separate signed command channel; credentials never forwarded to RO.
 function mc06LivePlan(ms){return new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(ms).replace(',','')}
-function mc06LiveStatus(s){$('mc06LiveStatus').textContent=s;$('status').textContent=mc06LiveSession?(mc06LiveBlocked?'Управление требует сверки':'Управление очередями подключено'):'Управление отключено · только просмотр'}
+function mc06LiveStatus(s){$('mc06LiveStatus').textContent=s;$('status').textContent=mc06LiveSession?(mc06LiveSession.listOnly?'Очереди · только просмотр':mc06LiveBlocked?'Управление требует сверки':'Управление очередями подключено'):'Управление отключено · только просмотр'}
 function mc06RedrawLive(){if(lastPayload&&Date.now()<snapshotEnd)draw(JSON.parse(lastPayload))}
 function mc06CloseLive(redraw=true){
  mc06LiveGeneration++;clearTimeout(mc06LiveSession?.expiry);mc06LiveSession?.controller?.abort();mc06LiveSession=null;mc06LiveEntries=[];mc06LiveBlocked=true;
@@ -902,7 +902,7 @@ function mc06CloseLive(redraw=true){
  mc06LiveStatus('Управление отключено');if(redraw){syncChrome();mc06RedrawLive()}
 }
 async function mc06LiveRequest(method,arg){
- const s=mc06LiveSession;if(!s||s.controller||!navigator.onLine||!session||(method!=='list'&&(!(Date.now()<s.validUntil)||Date.now()>=snapshotEnd)))throw Error('UNAVAILABLE');
+ const s=mc06LiveSession;if(!s||s.controller||(s.listOnly&&method!=='list')||!navigator.onLine||!session||(method!=='list'&&(!(Date.now()<s.validUntil)||Date.now()>=snapshotEnd)))throw Error('UNAVAILABLE');
  const controller=new AbortController();s.controller=controller;
  const ts=mc06LiveLast=Math.max(Date.now(),mc06LiveLast+1),nonce=random(),part=['MC06_LIVE_REQ/1',AUD,nonce,ts,method,arg];
  const timer=setTimeout(()=>controller.abort(),25000);
@@ -921,7 +921,7 @@ async function mc06LiveRequest(method,arg){
  }finally{clearTimeout(timer);if(mc06LiveSession===s)s.controller=null}
 }
 function mc06LiveList(d){
- if(d?.state!=='CONTROL'||typeof d.blocked!=='boolean'||!Array.isArray(d.entries)||d.entries.length>2000)throw Error('FORMAT');
+ if(!(d?.state==='CONTROL'||(d?.state==='LIST_ONLY'&&d.blocked===true))||typeof d.blocked!=='boolean'||!Array.isArray(d.entries)||d.entries.length>2000)throw Error('FORMAT');
  const ids=new Set();
  for(const r of d.entries){
   const k=r.id+'|'+r.platform;
@@ -943,9 +943,9 @@ const mc06LiveTransport={mode:'CONTROL',preview:async arg=>{if(mc06LiveBlocked)t
 async function mc06ReloadLive(){
  const s=mc06LiveSession;if(!s||s.controller)return;try{
  const d=mc06LiveList(await mc06LiveRequest('list',{}));if(mc06LiveSession!==s)return;
- s.validUntil=Date.now()+120000;mc06LiveEntries=d.entries;mc06LiveBlocked=d.blocked;
+ s.listOnly=d.state==='LIST_ONLY';s.validUntil=Date.now()+120000;mc06LiveEntries=d.entries;mc06LiveBlocked=d.blocked;
  clearTimeout(s.expiry);s.expiry=setTimeout(()=>{if(mc06LiveSession!==s)return;mc06LiveEntries=[];mc06LiveBlocked=true;mc06LiveStatus('Для управления снова сверь очереди.');mc06RedrawLive()},120000);
- mc06LiveStatus(d.blocked?'Требуется сверка журнала':'Подключено · текущие данные очередей');mc06RedrawLive();refresh();
+ mc06LiveStatus(s.listOnly?'Только просмотр · MAX '+d.entries.filter(r=>r.platform==='MAX').length+' · Telegram '+d.entries.filter(r=>r.platform==='Telegram').length:d.blocked?'Требуется сверка журнала':'Подключено · текущие данные очередей');mc06RedrawLive();refresh();
  }catch(e){if(mc06LiveSession===s){mc06LiveEntries=[];mc06LiveBlocked=true;mc06LiveStatus('Не удалось получить подтверждённую очередь.');mc06RedrawLive();throw e}}
 }
 $('mc06LiveConnect').onclick=async()=>{
