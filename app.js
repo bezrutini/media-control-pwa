@@ -122,7 +122,7 @@ function drawHome(panel,x,entries,cards,goCalendar,openCard){
  const dayNumber=d=>Date.UTC(Number(d.slice(6)),Number(d.slice(3,5))-1,Number(d.slice(0,2)));
  const todayNumber=dayNumber(today);
  const planned=entries.filter(e=>{
-  if(!e.time||!e.day||['Отменено','Опубликовано'].includes(e.status))return false;
+  if(!e.time||!e.day||['Отменено','Опубликовано','Пауза'].includes(e.status))return false;
   if(e.day.length===10)return dayNumber(e.day)>todayNumber;
   if(e.day.length!==5)return false;
   // A short date belongs to the nearest year in this short schedule window.
@@ -136,9 +136,11 @@ function drawHome(panel,x,entries,cards,goCalendar,openCard){
  for(const [label,value] of [['Будущих дней',x.days],['Материалов в плане',materials],['Отправок в плане',sends]]){
   const el=add(grid,'div','');add(el,'strong',value,'mc-kpi');add(el,'small',label);
  }
- const todayByPlatform=i=>{const rows=t.filter(e=>e.i===i);return rows.length?rows.filter(e=>e.status==='Опубликовано').length+' из '+rows.length:'нет записей';};
+ const todayByPlatform=i=>{const rows=t.filter(e=>e.i===i&&e.status!=='Пауза');return rows.length?rows.filter(e=>e.status==='Опубликовано').length+' из '+rows.length:'нет записей';};
  add(b,'p','Сегодня опубликовано: MAX — '+todayByPlatform(0)+'; Telegram — '+todayByPlatform(1)+'.');
  add(b,'small','План — по будущим датам отображаемого расписания. Полный резерв не подтверждён.','mc-note');
+ const paused=entries.filter(e=>e.status==='Пауза');
+ if(paused.length)actionLink(b,'На паузе · '+paused.length,()=>goCalendar('paused'));
  const issues=entries.filter(e=>['Ошибка','Просрочено'].includes(e.status));
  const unknown=entries.filter(e=>e.status==='UNKNOWN');
  const c=add(panel,'article','');add(c,'h2','Требуют внимания');
@@ -182,7 +184,7 @@ function drawCalendar(panel,x,entries,cards,openCard){
   for(const [v,t] of options){let o=add(select,'option',t);o.value=v;}
   select.value=current;select.onchange=()=>{onChange(select.value);render();};return select;
  }
- const filter=filterField('Период и статус',[['all','Все записи'],['today','Сегодня'],['attention','Требуют внимания']],calendarFilter,v=>{calendarFilter=v;if(v==='today'){calendarDate=today;calendarMonth=today.slice(0,7);}if(v==='attention')calendarMode='list';});
+ const filter=filterField('Период и статус',[['all','Все записи'],['today','Сегодня'],['attention','Требуют внимания'],['paused','На паузе']],calendarFilter,v=>{calendarFilter=v;if(v==='today'){calendarDate=today;calendarMonth=today.slice(0,7);}if(v==='attention'||v==='paused')calendarMode='list';});
  const platform=filterField('Площадка',[['all','Все'],['0','MAX'],['1','Telegram']],calendarPlatform,v=>calendarPlatform=v);
  const modes=add(controls,'div','','mc-cal-mode');
  const modeButton=(label,value)=>{const b=add(modes,'button',label);b.type='button';b.onclick=()=>{calendarMode=value;render();};return b;};
@@ -197,7 +199,7 @@ function drawCalendar(panel,x,entries,cards,openCard){
   list.replaceChildren();calendar.replaceChildren();filter.value=calendarFilter;platform.value=calendarPlatform;
   if(calendarFilter==='today'){calendarDate=today;calendarMonth=today.slice(0,7);}
   gridButton.setAttribute('aria-pressed',String(calendarMode==='grid'));listButton.setAttribute('aria-pressed',String(calendarMode==='list'));
-  const shown=dates.filter(e=>(calendarPlatform==='all'||String(e.i)===calendarPlatform)&&(calendarFilter==='all'||(calendarFilter==='today'&&e.dateKey===today)||(calendarFilter==='attention'&&needsAttention(e))));
+  const shown=dates.filter(e=>(calendarPlatform==='all'||String(e.i)===calendarPlatform)&&(calendarFilter==='all'||(calendarFilter==='today'&&e.dateKey===today)||(calendarFilter==='paused'&&e.status==='Пауза')||(calendarFilter==='attention'&&needsAttention(e))));
   const days=new Map();
   for(const e of shown){const d=e.dateKey||'';if(!days.has(d))days.set(d,new Map());const group=days.get(d),key=e.id+'|'+e.time;if(!group.has(key))group.set(key,[]);group.get(key).push(e);}
   count.textContent='Материалов: '+new Set(shown.map(e=>e.id)).size+' · Записей площадок: '+shown.length+' из '+entries.length;
@@ -499,7 +501,7 @@ function draw(x){clearCover();
   const detail=Array.from(view.querySelectorAll('.content-card')).find(el=>!el.hidden&&el.dataset.contentId===id);
   if(detail){detail.open=true;detail.scrollIntoView({block:'start'});}
  };
- drawHome(panels[0],x,entries,cards,filter=>{calendarFilter=filter;calendarPlatform='all';calendarMode=filter==='attention'?'list':'grid';calendarDate=calendarDateKey(x.stamp.slice(0,10),x.stamp);calendarMonth=calendarDate.slice(0,7);renderCalendar();select(1);syncChrome();window.scrollTo(0,0)},openCard);
+ drawHome(panels[0],x,entries,cards,filter=>{calendarFilter=filter;calendarPlatform='all';calendarMode=['attention','paused'].includes(filter)?'list':'grid';calendarDate=calendarDateKey(x.stamp.slice(0,10),x.stamp);calendarMonth=calendarDate.slice(0,7);renderCalendar();select(1);syncChrome();window.scrollTo(0,0)},openCard);
  const renderCalendar=drawCalendar(panels[1],x,entries,cards,openCard);
  drawSystem(panels[5],x,entries,()=>{calendarFilter='attention';calendarPlatform='all';calendarMode='list';renderCalendar();select(1);syncChrome();window.scrollTo(0,0)});
  drawDetails(panels,x.details,x.metrics,filters,x.stamp,openCard,x.viewAnalytics);
@@ -535,7 +537,7 @@ function drawDetails(panels,d,metrics,filters,stamp,openCard,viewAnalytics){
  }
  const search=field('content-search','Поиск'),group=field('content-group','Раздел',[['','Все'],['plan','Запланированные'],['archive','Архив'],['other','Остальные']]);
  const platform=field('content-platform','Площадка',[['','Все'],['0','MAX'],['1','Telegram']]);
- const status=field('content-status','Статус',[['','Все'],['Готово','Готово'],['Опубликовано','Опубликовано — подтверждение API'],['manual','Опубликовано вручную'],['claim','По очереди — не подтверждено'],['Просрочено','Просрочено'],['Ошибка','Ошибка'],['Отменено','Отменено'],['Черновик','Черновик'],['UNKNOWN','Нет подтверждённых данных']]);
+ const status=field('content-status','Статус',[['','Все'],['Готово','Готово'],['Пауза','На паузе'],['Опубликовано','Опубликовано — подтверждение API'],['manual','Опубликовано вручную'],['claim','По очереди — не подтверждено'],['Просрочено','Просрочено'],['Ошибка','Ошибка'],['Отменено','Отменено'],['Черновик','Черновик'],['UNKNOWN','Нет подтверждённых данных']]);
  const reset=add(control,'button','Сбросить фильтры','mc-content-reset');reset.type='button';
  const count=add(block,'small','','mc-content-count');count.setAttribute('role','status');
  const sections={};
@@ -653,20 +655,39 @@ function refreshChecks(){
  if(worker)worker.textContent='Service worker: '+(navigator.serviceWorker?.controller?'управляет страницей':reg?'зарегистрирован, управление не подтверждено':'не подтверждён');
  if(state)state.textContent=reg?.waiting?'Готово обновление оболочки':checkText;
  if(last)last.textContent='Последняя проверка: '+lastCheck;
- if(button){button.textContent=reg?.waiting?'Применить обновление':'Проверить обновления';button.disabled=applying||checking||!reg||(!navigator.onLine&&!reg?.waiting);}
+ if(button){button.textContent=reg?.waiting?'Применить обновление':'Проверить обновления';button.disabled=applying||checking||!navigator.serviceWorker||(!navigator.onLine&&!reg?.waiting);}
 }
 function watchInstall(worker){if(!worker)return;worker.addEventListener('statechange',()=>{if(worker.state==='installed')checkText='Новая оболочка загружена';if(worker.state==='redundant')checkText='Обновление не установлено';refreshChecks();});}
+function boundedUpdate(promise){
+ let timer;
+ return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('TIMEOUT')),12000)})]).finally(()=>clearTimeout(timer));
+}
+function registerShell(){return navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'})}
+function bindRegistration(r){
+ if(!r||r.scope!==new URL('./',location.href).href)throw Error('SCOPE');
+ if(reg===r)return;
+ reg=r;checkText='Оболочка зарегистрирована';
+ r.addEventListener('updatefound',()=>{watchInstall(r.installing);refreshChecks()});watchInstall(r.installing);refreshChecks();
+}
 async function updateShell(){
- if(!reg||applying||checking)return;
+ if(applying||checking||!navigator.serviceWorker)return;
+ if(!reg){
+  checking=true;checkText='Проверяем регистрацию…';refreshChecks();
+  try{const found=await boundedUpdate(navigator.serviceWorker.getRegistration('./'));bindRegistration(found?.scope===new URL('./',location.href).href?found:await boundedUpdate(registerShell()))}
+  catch{checkText='Не удалось связаться со службой обновлений. Попробуй ещё раз.'}
+  finally{checking=false;refreshChecks()}
+  if(!reg)return;
+ }
  if(reg.waiting){applying=true;checkText='Применяем обновление';refreshChecks();try{reg.waiting.postMessage({type:'MC09_APPLY_TEST_UPDATE'});applyTimer=setTimeout(()=>{applying=false;checkText='Подтверждение обновления не получено. Закрой и открой приложение.';refreshChecks();},15000);}catch{applying=false;checkText='Не удалось применить обновление';refreshChecks();}return;}
  if(!navigator.onLine)return;
  checking=true;checkText='Проверяем обновления…';refreshChecks();
- try{await reg.update();checkText=reg.installing?'Оболочка загружается':'Запрос проверки завершён';}catch{checkText='Не удалось проверить обновления';}
+ try{await boundedUpdate(reg.update());checkText=reg.installing?'Оболочка загружается':'Запрос проверки завершён';}catch{reg=null;checkText='Не удалось проверить обновления. Повтори попытку.';}
  checking=false;lastCheck=new Date().toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';refreshChecks();
 }
 if('serviceWorker' in navigator){
  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(applying){endSession();applying=false;clearTimeout(applyTimer);location.reload();}else{refreshChecks();resumeVisible();}});
- navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(r=>{reg=r;checkText='Оболочка зарегистрирована';r.addEventListener('updatefound',()=>{watchInstall(r.installing);refreshChecks();});watchInstall(r.installing);refreshChecks();}).catch(()=>{checkText='Регистрация service worker не удалась';refreshChecks();});
+ boundedUpdate(registerShell()).then(bindRegistration).catch(()=>{if(!reg){checkText='Регистрацию можно повторить вручную';refreshChecks()}});
+
 }else{checkText='Service worker не поддерживается';refreshChecks();}
 
 
