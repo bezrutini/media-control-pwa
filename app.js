@@ -497,7 +497,7 @@ function draw(x){clearCover();
  const f=document.createDocumentFragment(),buttons=Array.from(document.querySelectorAll('#tabs button')),panels=[];
  labels.forEach((label,i)=>{const p=add(f,'section','','panel');p.id='panel-'+i;add(p,'h1',label);panels.push(p);});
  function select(i){if(i!==2)clearCover();selected=i;panels.forEach((p,j)=>{p.hidden=j!==i;buttons[j].setAttribute('aria-current',j===i?'page':'false');});}
- buttons.forEach((b,i)=>b.onclick=()=>{select(i);syncChrome();window.scrollTo(0,0);});select(selected);
+ buttons.forEach((b,i)=>b.onclick=()=>{select(i);syncChrome();window.scrollTo(0,0);mc06RenewVisible();});select(selected);
  const live=new Map();
  if(mc06LiveSession&&(!mc06LiveBlocked||mc06LiveSession.listOnly)&&Date.now()<mc06LiveSession.validUntil){
   for(const row of mc06LiveEntries)live.set(row.id+'|'+(row.platform==='MAX'?0:1),row);
@@ -655,7 +655,7 @@ function refresh(){
  if(session.pending){scheduleRefresh();return;}
  const s=session,token=++epoch;busy=true;clearTimeout(renew);syncChrome();
  if(!lastPayload)msg.textContent='Получаем данные…';
- rpc('dashboard',[]).then(x=>{if(session!==s||token!==epoch)return;if(applySnapshot(x)){if($('remember').checked&&!s.remembered)rememberConnection(s);if(s.jump){s.jump=false;document.querySelectorAll('#tabs button')[0]?.click();}}},e=>{
+ rpc('dashboard',[]).then(x=>{if(session!==s||token!==epoch)return;if(applySnapshot(x)){mc06AfterSnapshot(s);if($('remember').checked&&!s.remembered)rememberConnection(s);if(s.jump){s.jump=false;document.querySelectorAll('#tabs button')[0]?.click();}}},e=>{
  if(session!==s||token!==epoch)return;
  if(e?.message==='DENIED'){resumeBlocked=true;endSession('Сервер отклонил запрос (DENIED). Данные скрыты.');return;}
  if(['SIGNATURE','FORMAT'].includes(e?.message)){resumeBlocked=true;endSession('Ответ сервера не подтверждён. Данные скрыты.');return;}
@@ -667,7 +667,11 @@ window.addEventListener('pagehide',()=>{endSession('Данные скрыты д
 function resumeVisible(){if(document.hidden)return;if(session)refresh();else if(savedConfig&&!resumeBlocked)resumeSaved();}
 window.addEventListener('online',resumeVisible);window.addEventListener('pageshow',resumeVisible);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeVisible();else clearCover()});
-$('load').onclick=()=>{if(session)refresh();else if(savedConfig){resumeBlocked=false;resumeSaved();}else goSystem();};
+$('load').onclick=()=>{if(session){
+  refresh();
+  if(mc06LiveSession)mc06ReloadLive(false).catch(()=>{});
+  else if(lastPayload&&Date.now()<snapshotEnd)mc06RestoreLive(session,true);
+ }else if(savedConfig){resumeBlocked=false;resumeSaved();}else goSystem();};
 
 let reg=null, applying=false, checking=false, applyTimer=null, checkText='Регистрация не подтверждена', lastCheck='—';
 const install=document.querySelector('#install');let promptEvent=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();promptEvent=e;install.hidden=false});install.addEventListener('click',async()=>{if(!promptEvent)return;const e=promptEvent;promptEvent=null;install.hidden=true;try{await e.prompt();await e.userChoice}catch{$('installHelp').textContent='Установка не подтверждена. Используй меню браузера.'}});addEventListener('appinstalled',()=>{promptEvent=null;install.hidden=true;updateRunMode()});
@@ -740,17 +744,19 @@ updateRunMode();
 // Direct access key is distinct from the RC6 verification key.
 // Retain only address + non-exportable sign/verify key after opt-in and valid signed read.
 let savedConfig=null,dbQueue=Promise.resolve(),prefsGeneration=0,loadingKey=false;
-function prefs(mode,value){return new Promise((resolve,reject)=>{
+function prefs(mode,value,slot){return new Promise((resolve,reject)=>{
  const req=indexedDB.open('media-control-direct-v1',1);
  req.onupgradeneeded=()=>req.result.createObjectStore('connection');
  req.onerror=()=>reject(req.error);req.onblocked=()=>reject(Error('blocked'));
  req.onsuccess=()=>{const db=req.result;let tx;try{
  tx=db.transaction('connection',mode==='read'?'readonly':'readwrite');
- const store=tx.objectStore('connection');const op=mode==='read'?store.get('ro'):mode==='put'?store.put(value,'ro'):store.delete('ro');
+ const store=tx.objectStore('connection');
+ if(mode==='delete'&&slot==='ro')store.delete('queues');
+ const op=mode==='read'?store.get(slot):mode==='put'?store.put(value,slot):store.delete(slot);
  tx.oncomplete=()=>{db.close();resolve(op.result)};tx.onerror=tx.onabort=()=>{db.close();reject(tx.error||Error('transaction'))};
  }catch(e){db.close();reject(e)}};
 });}
-function queuedPrefs(mode,value){const work=dbQueue.then(()=>prefs(mode,value));dbQueue=work.catch(()=>{});return work;}
+function queuedPrefs(mode,value,slot='ro'){const work=dbQueue.then(()=>prefs(mode,value,slot));dbQueue=work.catch(()=>{});return work;}
 async function rememberConnection(s){
  const generation=prefsGeneration;
  try{
@@ -765,12 +771,12 @@ async function rememberConnection(s){
 }
 async function forgetConnection(){
  prefsGeneration++;savedConfig=null;$('remember').checked=false;$('forget').hidden=true;
- endSession();$('endpoint').value='';$('authOptions').open=true;
+ endSession();mc06SavedUI(false);$('endpoint').value='';$('authOptions').open=true;
  try{await queuedPrefs('delete');$('authStatus').textContent='Настройки на устройстве удалены.'}
  catch{$('forget').hidden=false;$('authStatus').textContent='Не удалось удалить настройки. Повтори или очисти данные сайта.'}
 }
 $('forget').onclick=forgetConnection;
-$('remember').onchange=()=>{if(!$('remember').checked){prefsGeneration++;savedConfig=null;$('forget').hidden=true;queuedPrefs('delete').catch(()=>{$('forget').hidden=false;$('authStatus').textContent='Не удалось удалить сохранённые настройки.';});if(session)session.remembered=false;}else if($('remember').checked&&session&&lastPayload)rememberConnection(session);};
+$('remember').onchange=()=>{if(!$('remember').checked){mc06SavedUI(false);if(mc06LiveSession)mc06LiveSession.saved=false;prefsGeneration++;savedConfig=null;$('forget').hidden=true;queuedPrefs('delete').catch(()=>{$('forget').hidden=false;$('authStatus').textContent='Не удалось удалить сохранённые настройки.';});if(session)session.remembered=false;}else if($('remember').checked&&session&&lastPayload)rememberConnection(session);};
 function resumeSaved(){if(session||!savedConfig||loadingKey||document.hidden||resumeBlocked)return;try{newSession(savedConfig.url,savedConfig.key);if(session)session.remembered=true;}catch{goSystem();}}
 async function restoreConnection(){
  const generation=prefsGeneration;loadingKey=true;syncChrome();
@@ -899,7 +905,7 @@ function mc06RedrawLive(){if(lastPayload&&Date.now()<snapshotEnd)draw(JSON.parse
 function mc06CloseLive(redraw=true){
  mc06LiveGeneration++;clearTimeout(mc06LiveSession?.expiry);mc06LiveSession?.controller?.abort();mc06LiveSession=null;mc06LiveEntries=[];mc06LiveBlocked=true;
  $('mc06LiveForm').hidden=false;$('mc06LiveKey').value='';$('mc06LiveConnect').disabled=false;$('mc06LiveClose').hidden=true;$('mc06LiveReload').hidden=true;
- mc06LiveStatus('Управление отключено');if(redraw){syncChrome();mc06RedrawLive()}
+ $('mc06Remember').checked=false;mc06LiveStatus('Управление отключено');if(redraw){syncChrome();mc06RedrawLive()}
 }
 async function mc06LiveRequest(method,arg){
  const s=mc06LiveSession;if(!s||s.controller||(s.listOnly&&method!=='list')||!navigator.onLine||!session||(method!=='list'&&(!(Date.now()<s.validUntil)||Date.now()>=snapshotEnd)))throw Error('UNAVAILABLE');
@@ -938,34 +944,134 @@ function mc06LivePreview(d,arg){
 }
 const mc06LiveTransport={mode:'CONTROL',preview:async arg=>{if(mc06LiveBlocked)throw Error('BLOCKED');return mc06LivePreview(await mc06LiveRequest('preview',arg),arg)},confirm:async arg=>{
  if(mc06LiveBlocked||!mc06LiveSession||mc06LiveSession.controller)throw Error('BLOCKED');const active=mc06LiveSession;try{const d=await mc06LiveRequest('confirm',arg);if(!['DONE','REPLAY'].includes(d.state)||d.key!==arg.key)throw Error('UNCONFIRMED');return d;}
- catch(e){if(active!==mc06LiveSession)throw e;mc06LiveBlocked=true;mc06LiveStatus('Результат не подтверждён. Сначала сверить очередь.');throw e}
+ catch(e){if(active!==mc06LiveSession)throw e;clearTimeout(active.expiry);active.uncertain=true;mc06LiveBlocked=true;mc06LiveStatus('Результат не подтверждён. Сначала сверить очередь.');throw e}
 }};
-async function mc06ReloadLive(){
- const s=mc06LiveSession;if(!s||s.controller)return;try{
- const d=mc06LiveList(await mc06LiveRequest('list',{}));if(mc06LiveSession!==s)return;
- s.listOnly=d.state==='LIST_ONLY';s.validUntil=Date.now()+120000;mc06LiveEntries=d.entries;mc06LiveBlocked=d.blocked;
- clearTimeout(s.expiry);s.expiry=setTimeout(()=>{if(mc06LiveSession!==s)return;mc06LiveEntries=[];mc06LiveBlocked=true;mc06LiveStatus('Для управления снова сверь очереди.');mc06RedrawLive()},120000);
- mc06LiveStatus(s.listOnly?'Только просмотр · MAX '+d.entries.filter(r=>r.platform==='MAX').length+' · Telegram '+d.entries.filter(r=>r.platform==='Telegram').length:d.blocked?'Требуется сверка журнала':'Подключено · текущие данные очередей');mc06RedrawLive();refresh();
- }catch(e){if(mc06LiveSession===s){mc06LiveEntries=[];mc06LiveBlocked=true;mc06LiveStatus('Не удалось получить подтверждённую очередь.');mc06RedrawLive();throw e}}
+// Only a verified list can unlock controls. Never persist data, tickets or actions.
+function mc06SavedUI(saved){
+ $('mc06LiveClose').textContent=saved?'Отключить и забыть управление':'Отключить управление';
+ $('mc06ForgetLive').hidden=!saved||!!mc06LiveSession;
 }
-$('mc06LiveConnect').onclick=async()=>{
- if(mc06LiveSession||!session)return;const generation=++mc06LiveGeneration;
+function mc06Binding(view,url){
+ return enc.encode(JSON.stringify(['MC06_DEVICE/1',AUD,view.url,url]));
+}
+async function mc06ForgetLive(){
+ const view=session;
+ if(view)view.queueRestoreTried=true;
+ if(mc06LiveSession?.saved||!$('mc06ForgetLive').hidden)$('mc06LiveUrl').value='';
+ mc06CloseLive();mc06SavedUI(false);
+ const generation=mc06LiveGeneration;
+ try{
+  await queuedPrefs('delete',null,'queues');
+  if(generation===mc06LiveGeneration)mc06LiveStatus('Управление отключено. Сохранённый доступ удалён.');
+ }catch{
+  if(generation===mc06LiveGeneration){mc06SavedUI(true);mc06LiveStatus('Не удалось удалить доступ с устройства. Повтори удаление.')}
+ }
+}
+async function mc06SaveLive(s,view){
+ const prefs=prefsGeneration;
+ try{
+  const binding=await crypto.subtle.sign('HMAC',view.key,mc06Binding(view,s.url));
+  if(s!==mc06LiveSession||view!==session||prefs!==prefsGeneration)return;
+  await queuedPrefs('put',{url:s.url,key:s.key,binding},'queues');
+  if(s!==mc06LiveSession||view!==session||prefs!==prefsGeneration)return;
+  s.saved=true;mc06SavedUI(true);
+  mc06LiveStatus('Управление сохранено на этом устройстве.');
+ }catch{
+  if(s===mc06LiveSession)mc06LiveStatus('Не удалось сохранить доступ. Управление работает до закрытия приложения.');
+ }
+}
+function mc06AfterSnapshot(view){
+ if(!mc06LiveSession)mc06RestoreLive(view);
+ else mc06RenewVisible();
+}
+async function mc06RestoreLive(view,manual=false){
+ if(!view||view!==session||!validDirectKey(view.key)||mc06LiveSession||mc06TestSession||mc06Connecting||
+    view.restoring||(!manual&&view.queueRestoreTried)||$('mc06LiveConnect').disabled||document.hidden||!navigator.onLine)return;
+ view.queueRestoreTried=true;view.restoring=true;
+ const gen=mc06LiveGeneration,prefs=prefsGeneration;
+ const current=()=>session===view&&gen===mc06LiveGeneration&&prefs===prefsGeneration&&!mc06LiveSession&&!mc06TestSession&&!mc06Connecting;
+ try{
+  const r=await queuedPrefs('read',null,'queues');
+  if(!current()||!r)return;
+  mc06SavedUI(true);
+  if(!validDirectKey(r.key)||!await crypto.subtle.verify('HMAC',view.key,r.binding,mc06Binding(view,r.url)))throw Error('BINDING');
+  if(!current()||!lastPayload||Date.now()>=snapshotEnd||$('mc06LiveKey').value)return;
+  await mc06ConnectLive(r);
+ }catch{
+  if(current())mc06LiveStatus('Доступ с устройства не восстановлен. Проверь настройки рабочих очередей.');
+ }finally{view.restoring=false}
+}
+function mc06RenewVisible(){
+ const s=mc06LiveSession;
+ if(!s||s.controller||!s.needsList||s.uncertain||document.hidden||!navigator.onLine||
+    ![1,2].includes(selected)||!lastPayload||Date.now()>=snapshotEnd)return;
+ mc06ReloadLive(false).catch(()=>{});
+}
+function mc06ExpireList(s){
+ if(s!==mc06LiveSession||s.uncertain)return;
+ mc06LiveEntries=[];mc06LiveBlocked=true;s.validUntil=0;
+ mc06LiveStatus('Список устарел. Нажми «Обновить» для сверки.');mc06RedrawLive();
+ mc06RenewVisible();
+}
+async function mc06ReloadLive(refreshView=true){
+ const s=mc06LiveSession;if(!s||s.controller)return;
+ s.needsList=false;
+ try{
+  const d=mc06LiveList(await mc06LiveRequest('list',{}));if(mc06LiveSession!==s)return;
+  s.listOnly=d.state==='LIST_ONLY';s.validUntil=Date.now()+120000;mc06LiveEntries=d.entries;mc06LiveBlocked=d.blocked;
+  s.uncertain=false;
+  clearTimeout(s.expiry);s.expiry=setTimeout(()=>{s.needsList=!d.blocked;mc06ExpireList(s)},120000);
+  mc06LiveStatus(s.listOnly?'Только просмотр · MAX '+d.entries.filter(r=>r.platform==='MAX').length+' · Telegram '+d.entries.filter(r=>r.platform==='Telegram').length:d.blocked?'Требуется сверка журнала':s.saved?'Управление подключено · сохранено на устройстве':'Подключено · текущие данные очередей');
+  mc06RedrawLive();if(refreshView)refresh();
+ }catch(e){
+  if(mc06LiveSession===s){
+   clearTimeout(s.expiry);s.validUntil=0;s.needsList=false;mc06LiveEntries=[];mc06LiveBlocked=true;
+   mc06LiveStatus('Очередь не подтверждена. Нажми «Обновить» для сверки.');mc06RedrawLive();
+  }
+  throw e;
+ }
+}
+async function mc06ConnectLive(stored){
+ if(mc06LiveSession||!session)return;
+ const generation=++mc06LiveGeneration,view=session;
+ view.queueRestoreTried=true;
+ const remember=!stored&&$('mc06Remember').checked;
  const raw=$('mc06LiveKey').value;$('mc06LiveKey').value='';$('mc06LiveConnect').disabled=true;
  try{
-  let url;try{url=endpoint($('mc06LiveUrl').value).href}catch{throw Error('CONFIG')}if(url===MC06_TEST_URL||url===session.url||url===savedConfig?.url||!HEX.test(raw)||location.origin!==AUD)throw Error('CONFIG');
-  const key=await crypto.subtle.importKey('raw',enc.encode(raw),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
-  for(const other of [session?.key,savedConfig?.key].filter(validDirectKey)){const challenge=enc.encode('MC06 separate key'),sig=await crypto.subtle.sign('HMAC',key,challenge);if(await crypto.subtle.verify('HMAC',other,sig,challenge))throw Error('READ_ONLY')}
-  if(generation!==mc06LiveGeneration||!session)throw Error('CANCELLED');
-  mc06CloseTest();$('mc06LiveForm').hidden=true;mc06LiveSession={url,key,controller:null};mc06LiveStatus('Получаем рабочие очереди…');syncChrome();$('mc06LiveClose').hidden=false;$('mc06LiveReload').hidden=false;await mc06ReloadLive();
+  let url;try{url=endpoint(stored?stored.url:$('mc06LiveUrl').value).href}catch{throw Error('CONFIG')}
+  if(url===MC06_TEST_URL||url===view.url||url===savedConfig?.url||(!stored&&!HEX.test(raw))||location.origin!==AUD)throw Error('CONFIG');
+  const key=stored?stored.key:await crypto.subtle.importKey('raw',enc.encode(raw),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
+  if(!validDirectKey(key))throw Error('CONFIG');
+  for(const other of [view.key,savedConfig?.key].filter(validDirectKey)){
+   const challenge=enc.encode('MC06 separate key'),sig=await crypto.subtle.sign('HMAC',key,challenge);
+   if(await crypto.subtle.verify('HMAC',other,sig,challenge))throw Error('CONFIG')
+  }
+  if(generation!==mc06LiveGeneration||view!==session)throw Error('CANCELLED');
+  mc06CloseTest();$('mc06LiveForm').hidden=true;
+  const s=mc06LiveSession={url,key,controller:null,saved:!!stored};
+  mc06SavedUI(s.saved);mc06LiveStatus('Получаем рабочие очереди…');syncChrome();
+  $('mc06LiveClose').hidden=false;$('mc06LiveReload').hidden=false;
+  await mc06ReloadLive(false);
+  if(s!==mc06LiveSession||session!==view)return;
+  if(!stored){
+   if(remember&&!s.listOnly&&!mc06LiveBlocked)await mc06SaveLive(s,view);
+   else {
+    try{await queuedPrefs('delete',null,'queues')}
+    catch{if(s===mc06LiveSession){$('mc06ForgetLive').hidden=false;mc06LiveStatus('Не удалось удалить прежний доступ. Повтори удаление.')}}
+   }
+  }
  }catch(e){
   if(generation!==mc06LiveGeneration)return;
   mc06CloseLive();
+  if(stored)mc06SavedUI(true);
   mc06LiveStatus(e.message==='DENIED'?'Сервер отклонил запрос. Управление выключено или ключ не подходит.':e.message==='CONFIG'?'Проверь адрес отправщика и отдельный ключ управления.':'Связь с очередями не подтверждена. Просмотр остаётся доступен.');
  }
-};
-$('mc06LiveClose').onclick=()=>mc06CloseLive();
+}
+$('mc06LiveConnect').onclick=()=>mc06ConnectLive(null);
+$('mc06LiveClose').onclick=mc06ForgetLive;
+$('mc06ForgetLive').onclick=mc06ForgetLive;
 $('mc06LiveReload').onclick=()=>mc06ReloadLive().catch(()=>{});
-window.addEventListener('offline',()=>{if(mc06LiveSession){mc06LiveBlocked=true;mc06LiveEntries=[];mc06LiveStatus('Нет сети. Команды отключены.');mc06RedrawLive()}});
+window.addEventListener('offline',()=>{const s=mc06LiveSession;if(s){clearTimeout(s.expiry);s.validUntil=0;s.needsList=!s.uncertain&&!mc06LiveBlocked;mc06LiveBlocked=true;mc06LiveEntries=[];mc06LiveStatus('Нет сети. Команды отключены.');mc06RedrawLive()}});
 
 let testCalendarDate='',testCalendarMonth='',testCalendarMode='list',testCalendarFilter='all',testCalendarPlatform='all';
 function drawMc06TestCalendar(panel,x,entries,cards,openCard,transport){

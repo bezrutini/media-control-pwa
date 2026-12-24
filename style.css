@@ -257,3 +257,9 @@ input::placeholder{color:var(--muted)}
 #mc06LiveForm input,#mc06TestKey,.mc-live-controls :is(input,select){min-width:0;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:inherit;font:inherit;min-height:44px}
 #mc06LiveSettings button{margin:8px 0 0;max-width:100%;white-space:normal}
 #mc06LiveSettings small,#mc06LiveStatus{font-size:14px;color:var(--muted)}
+
+#mc06LiveForm .mc-remember{display:flex;align-items:center;gap:10px;min-height:44px;margin:0;font-size:15px;cursor:pointer}
+#mc06LiveForm #mc06Remember{flex:0 0 21px;width:21px;height:21px;min-height:21px;margin:0;padding:0;accent-color:var(--teal)}
+#mc06RememberHint{line-height:1.4;margin-top:-3px}
+#mc06LiveSettings #mc06LiveConnect{width:100%}
+#mc06LiveSettings :is(#mc06LiveClose,#mc06ForgetLive){background:transparent;color:var(--muted);border:1px solid var(--line);font-size:14px}
